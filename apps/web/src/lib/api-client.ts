@@ -614,7 +614,7 @@ export interface ApiVoiceLanguageCheck {
 }
 
 // Frontend-only augmentation for the language-quality bar; not sent by the backend.
-// eslint-disable-next-line @typescript-eslint/no-empty-object-type
+// (Intentionally an empty extension; kept as a named type for callers.)
 export interface ApiVoiceLanguageCheckWithDevice extends ApiVoiceLanguageCheck {
   deviceLikelySupports: "exact" | "family" | "unknown";
   browserVoices: Array<{ name: string; lang: string }>;

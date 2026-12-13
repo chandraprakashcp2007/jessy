@@ -325,7 +325,7 @@ export function AIDesignPage() {
     });
   };
 
-  const usePattern = (pattern: AiPattern) => {
+  const applyPattern = (pattern: AiPattern) => {
     const params = new URLSearchParams({
       pattern: pattern.patternId,
       base: pattern.colours[0] ?? "#101B2D",
@@ -664,7 +664,7 @@ export function AIDesignPage() {
                     <span key={colour} className="h-4 w-4 rounded-full border border-grey/40" style={{ backgroundColor: colour }} />
                   ))}
                 </div>
-                <Button variant="secondary" size="sm" className="mt-3" leftIcon={<ArrowRight size={12} />} onClick={() => usePattern(patternResult)}>
+                <Button variant="secondary" size="sm" className="mt-3" leftIcon={<ArrowRight size={12} />} onClick={() => applyPattern(patternResult)}>
                   Use pattern in studio
                 </Button>
               </div>
@@ -678,7 +678,7 @@ export function AIDesignPage() {
                 {library.map((pattern) => (
                   <button
                     key={pattern.id}
-                    onClick={() => usePattern(pattern)}
+                    onClick={() => applyPattern(pattern)}
                     className="group rounded-xl border border-grey/40 overflow-hidden text-left hover:border-navy transition-colors"
                   >
                     <img src={pattern.imageUrl} alt={pattern.name} className="aspect-square w-full object-cover bg-grey/10" />

@@ -280,7 +280,9 @@ function Director({
       const u = clamp01((t - T.jerseyStart) / (T.end - T.jerseyStart));
       // Macro on the chest knit, then pull back and travel around to the back.
       const pull = easeOutCubic(clamp01(u / 0.45));
-      const radius = 0.3 + pull * 1.25;
+      // Portrait screens need more distance for the sleeves to fit across the frame.
+      const portraitFit = Math.max(1, 0.82 / Math.max(0.3, cam.aspect));
+      const radius = (0.3 + pull * 1.25) * (1 + (portraitFit - 1) * pull);
       const angle = -0.32 + easeInOutSine(u) * (Math.PI + 0.62);
       const height = 0.11 + Math.sin(u * Math.PI) * 0.12 - u * 0.04;
       cam.position.set(Math.sin(angle) * radius, height, Math.cos(angle) * radius);

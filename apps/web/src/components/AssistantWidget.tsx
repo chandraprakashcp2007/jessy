@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
 import { Bot, Mic, MicOff, Send, Sparkles, Volume2, X } from "lucide-react";
 import { cn } from "@/lib/ui";
@@ -52,6 +53,9 @@ function localReply(input: string, locale: string): string {
 export function AssistantWidget() {
   const { locale, setLocale, languages } = useLocale();
   const { token } = useAuth();
+  // In the studio the 3D viewer's toolbar sits at the bottom of a phone screen; keep the
+  // launcher clear of it.
+  const lifted = usePathname()?.startsWith("/design-studio");
   const [open, setOpen] = useState(false);
   const [input, setInput] = useState("");
   const [busy, setBusy] = useState(false);
@@ -153,7 +157,10 @@ export function AssistantWidget() {
       {!open && (
         <button
           onClick={() => setOpen(true)}
-          className="fixed bottom-5 right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full shadow-xl transition-transform hover:scale-105"
+          className={cn(
+            "fixed right-5 z-40 flex h-14 w-14 items-center justify-center rounded-full shadow-xl transition-transform hover:scale-105",
+            lifted ? "bottom-32 sm:bottom-5" : "bottom-5"
+          )}
           style={{ backgroundColor: BRAND.navy, color: BRAND.lime }}
           aria-label="Open the Spized AI assistant"
         >

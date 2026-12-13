@@ -386,9 +386,9 @@ export function ProductPage({ slug }: { slug: string }) {
               </div>
               {selectedSize && sizeInfoFor(product, selectedSize) && (
                 <div className="mt-2 flex gap-4 text-xs text-steel border-t border-grey/20 pt-2">
-                  <span>Chest: {sizeInfoFor(product, selectedSize).chest}"</span>
-                  <span>Waist: {sizeInfoFor(product, selectedSize).waist}"</span>
-                  <span>Length: {sizeInfoFor(product, selectedSize).length}"</span>
+                  <span>Chest: {sizeInfoFor(product, selectedSize).chest}&quot;</span>
+                  <span>Waist: {sizeInfoFor(product, selectedSize).waist}&quot;</span>
+                  <span>Length: {sizeInfoFor(product, selectedSize).length}&quot;</span>
                 </div>
               )}
             </div>
@@ -551,7 +551,7 @@ export function ProductPage({ slug }: { slug: string }) {
 
             {/* Features */}
             <div className="mt-8 border-t border-grey/20 pt-6">
-              <h3 className="text-sm font-semibold text-navy mb-4">Why you'll love it</h3>
+              <h3 className="text-sm font-semibold text-navy mb-4">Why you&apos;ll love it</h3>
               <ul className="grid sm:grid-cols-2 gap-3">
                 {product.description.split(". ").slice(0, 5).map((frag) => (
                   <li key={frag} className="flex items-start gap-2 text-sm text-charcoal/80">

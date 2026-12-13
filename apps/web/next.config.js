@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // Lint runs as its own step (npm run lint in apps/web). The build must not depend on
+  // ESLint plugin resolution inside the workspace layout on Vercel.
+  eslint: { ignoreDuringBuilds: true },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "picsum.photos" },

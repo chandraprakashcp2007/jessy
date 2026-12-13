@@ -439,7 +439,7 @@ export function StudioMicButton({ onSuggestion, audioId, token, defaultLanguage 
 
       {/* Tiny honesty note */}
       <p className="mt-3 text-xs text-steel leading-relaxed">
-        This mic uses your browser's on-device speech engine. Speak in any of the languages
+        This mic uses your browser&apos;s on-device speech engine. Speak in any of the languages
         above — the words are translated on this device into an English design prompt
         (colour, pattern, sport and number), which then drives the suggestions. If your
         device has no voice pack for that language, speech may fall back to English. Audio is
