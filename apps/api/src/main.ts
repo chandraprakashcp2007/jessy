@@ -64,7 +64,10 @@ async function bootstrap() {
   );
 
   // Swagger (OpenAPI) documentation — available at /api/docs when enabled
-  const swaggerEnabled = (process.env as Record<string, string | undefined>)["SWAGGER_ENABLED"] !== "false";
+  // Off by default in production (it maps every route); opt in with SWAGGER_ENABLED=true.
+  const swaggerSetting = (process.env as Record<string, string | undefined>)["SWAGGER_ENABLED"];
+  const swaggerEnabled =
+    process.env["NODE_ENV"] === "production" ? swaggerSetting === "true" : swaggerSetting !== "false";
   if (swaggerEnabled) {
     const { SwaggerModule, DocumentBuilder } = await import("@nestjs/swagger");
     const config = new DocumentBuilder()

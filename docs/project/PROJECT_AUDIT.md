@@ -37,7 +37,7 @@ Conclusions:
    - `POST /orders/:id/payment/confirm` marked any order paid for any signed-in user.
    - Signature verification returned `true` when no keys were configured.
    - Orders trusted prices sent by the browser.
-   - See `SECURITY_REPORT.md`.
+   - See `SECURITY_AUDIT.md`.
 2. **Persistence.** The API stores almost everything in process memory (users, carts,
    orders, designs, teams). Organisations use a JSON file. Prisma has a full schema but is
    not used at runtime. Data is lost on restart, and the API cannot run on Vercel

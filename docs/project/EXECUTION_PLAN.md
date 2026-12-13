@@ -6,7 +6,7 @@ cannot take an order, or fakes one, is worse than a plain one that works.
 ## Pass 1 — done (13 Dec 2026)
 
 1. Audit; local repository; baseline commit.
-2. Payment integrity and the core security fixes (`SECURITY_REPORT.md` #1–10).
+2. Payment integrity and the core security fixes (`SECURITY_AUDIT.md` #1–10).
 3. Studio camera system: eased moves, 7 detail views, pan, keyboard; clean GLB seams;
    autosave.
 4. Cinematic intro (real-time 3D) with skip, replay, reduced motion and a video slot.

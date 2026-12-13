@@ -532,6 +532,15 @@ export class OrganisationsService implements OnModuleInit {
       if (bytes > MAX_DOCUMENT_BYTES) {
         throw new BadRequestException("The purchase order document must be 4 MB or smaller.");
       }
+      // The declared type is client-controlled: check the file's real signature too.
+      const head = Buffer.from(base64.slice(0, 16), "base64");
+      const matches =
+        (mimeType === "application/pdf" && head.subarray(0, 4).toString("latin1") === "%PDF") ||
+        (mimeType === "image/png" && head.subarray(0, 4).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47]))) ||
+        (mimeType === "image/jpeg" && head.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff])));
+      if (!matches) {
+        throw new BadRequestException("The file does not look like the PDF, PNG or JPEG it claims to be.");
+      }
       const storedName = this.saveDocument(id, base64, mimeType);
       document = {
         name: (input.documentName || "purchase-order").slice(0, 120),
