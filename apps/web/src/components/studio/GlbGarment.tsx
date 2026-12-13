@@ -62,30 +62,91 @@ function splitSleevePanels(mesh: THREE.Mesh): THREE.BufferGeometry | null {
   // Torso half-width. A set-in jersey is about 44 % of the full sleeve-to-sleeve span.
   const cut = width * 0.27;
 
-  const bodyIndex: number[] = [];
-  const sleeveIndex: number[] = [];
+  // Triangles that cross the seam are clipped exactly at the seam plane, with every vertex
+  // attribute interpolated. Assigning whole triangles by their centre left a saw-tooth
+  // edge along the shoulders that read as a modelling fault in close-ups.
+  const names = Object.keys(geometry.attributes);
+  const attrs = names.map((name) => geometry.getAttribute(name) as THREE.BufferAttribute);
+  const body: number[][] = names.map(() => []);
+  const sleeve: number[][] = names.map(() => []);
+  let bodyCount = 0;
+  let sleeveCount = 0;
+
+  type Vertex = { x: number; data: number[][] };
+  const read = (vi: number): Vertex => ({
+    x: position.getX(vi),
+    data: attrs.map((attribute) => {
+      const values: number[] = [];
+      for (let k = 0; k < attribute.itemSize; k++) values.push(attribute.getComponent(vi, k));
+      return values;
+    }),
+  });
+  const lerp = (p: Vertex, q: Vertex, t: number): Vertex => ({
+    x: p.x + (q.x - p.x) * t,
+    data: p.data.map((values, ai) => values.map((v, k) => v + (q.data[ai][k] - v) * t)),
+  });
+  /** Sutherland–Hodgman against one half-space: keep where sign*(x - plane) <= 0. */
+  const clip = (poly: Vertex[], plane: number, sign: 1 | -1): Vertex[] => {
+    const outPoly: Vertex[] = [];
+    for (let i = 0; i < poly.length; i++) {
+      const p = poly[i];
+      const q = poly[(i + 1) % poly.length];
+      const dp = sign * (p.x - plane);
+      const dq = sign * (q.x - plane);
+      if (dp <= 0) outPoly.push(p);
+      if ((dp < 0 && dq > 0) || (dp > 0 && dq < 0)) outPoly.push(lerp(p, q, dp / (dp - dq)));
+    }
+    return outPoly;
+  };
+  const emit = (poly: Vertex[], target: number[][]) => {
+    let tris = 0;
+    for (let i = 1; i + 1 < poly.length; i++) {
+      for (const v of [poly[0], poly[i], poly[i + 1]]) {
+        v.data.forEach((values, ai) => target[ai].push(...values));
+      }
+      tris++;
+    }
+    return tris;
+  };
+
   for (let i = 0; i < index.count; i += 3) {
-    const a = index.getX(i);
-    const b = index.getX(i + 1);
-    const c = index.getX(i + 2);
-    const centreX = (position.getX(a) + position.getX(b) + position.getX(c)) / 3;
-    if (Math.abs(centreX) > cut) sleeveIndex.push(a, b, c);
-    else bodyIndex.push(a, b, c);
+    const tri = [read(index.getX(i)), read(index.getX(i + 1)), read(index.getX(i + 2))];
+    const xs = tri.map((v) => v.x);
+    const lo = Math.min(...xs);
+    const hi = Math.max(...xs);
+    if (hi <= cut && lo >= -cut) {
+      bodyCount += emit(tri, body);
+    } else if (lo >= cut || hi <= -cut) {
+      sleeveCount += emit(tri, sleeve);
+    } else {
+      // Straddles one (or, for huge triangles, both) seam planes.
+      bodyCount += emit(clip(clip(tri, cut, 1), -cut, -1), body);
+      sleeveCount += emit(clip(tri, cut, -1), sleeve);
+      sleeveCount += emit(clip(tri, -cut, 1), sleeve);
+    }
   }
-  if (sleeveIndex.length === 0 || bodyIndex.length === 0) {
+  if (sleeveCount === 0 || bodyCount === 0) {
     mesh.geometry = source;
     geometry.dispose();
     return null;
   }
 
-  geometry.setIndex(bodyIndex);
-  const sleeve = new THREE.BufferGeometry();
-  Object.entries(geometry.attributes).forEach(([name, attribute]) => {
-    sleeve.setAttribute(name, attribute);
-  });
-  sleeve.setIndex(sleeveIndex);
-  sleeve.computeBoundingSphere();
-  return sleeve;
+  const build = (columns: number[][]) => {
+    const out = new THREE.BufferGeometry();
+    names.forEach((name, ai) => {
+      const attribute = attrs[ai];
+      out.setAttribute(name, // getComponent() already denormalised the values, so the float copy is never normalised.
+      new THREE.Float32BufferAttribute(columns[ai], attribute.itemSize, false));
+    });
+    out.computeBoundingBox();
+    out.computeBoundingSphere();
+    return out;
+  };
+  const bodyGeometry = build(body);
+  const sleeveGeometry = build(sleeve);
+  geometry.dispose();
+  mesh.geometry = bodyGeometry;
+  return sleeveGeometry;
 }
 
 function fitDecal(width: number, height: number) {
@@ -180,8 +241,9 @@ function PatternOverlay({
         // Torso panel: a little narrower than the sleeve-to-sleeve span.
         width: space.x * 0.56,
         height: space.y * 0.94,
-        cols: 40,
-        rows: 44,
+        cols: 48,
+        rows: 52,
+        edgeFade: true,
         include: (mesh) => {
           const material = Array.isArray(mesh.material) ? mesh.material[0] : mesh.material;
           return regionFor(material?.name || "", mesh.name || "") === "body";
@@ -198,6 +260,8 @@ function PatternOverlay({
         map={map}
         roughness={0.72}
         metalness={0}
+        vertexColors
+        transparent
         depthWrite={false}
         polygonOffset
         polygonOffsetFactor={-2}

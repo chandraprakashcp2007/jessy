@@ -56,6 +56,13 @@ export interface DecalBuildOptions {
   /** Ray grid density. Larger grids follow sharper cloth curvature. */
   cols?: number;
   rows?: number;
+  /**
+   * Fade the patch out towards its edges and where the cloth turns away from the
+   * projection. Used for all-over pattern panels: a ray grid that loses cells on a curved
+   * shoulder otherwise ends in a visible staircase. Adds an RGBA `color` attribute, so the
+   * material must use `vertexColors` and `transparent`.
+   */
+  edgeFade?: boolean;
 }
 
 /**
@@ -74,6 +81,7 @@ export function surfaceDecalGeometry({
   include,
   cols = 16,
   rows = 16,
+  edgeFade = false,
 }: DecalBuildOptions): THREE.BufferGeometry | null {
   root.updateWorldMatrix(true, true);
   const box = new THREE.Box3().setFromObject(root);
@@ -118,6 +126,8 @@ export function surfaceDecalGeometry({
   const uvs: number[] = [];
   const indices: number[] = [];
   const gridIndex = new Int32Array((cols + 1) * (rows + 1)).fill(-1);
+  const facing: number[] = [];
+  const normalMatrix = new THREE.Matrix3();
 
   for (let i = 0; i <= rows; i++) {
     const v = i / rows;
@@ -135,6 +145,16 @@ export function surfaceDecalGeometry({
       // Reject hits on the far side of the hollow body (visible through the neck hole).
       if (Math.abs(hit.distance - reference) > 0.12) continue;
       const point = hit.point.clone().addScaledVector(rayDir, -lift);
+      if (edgeFade) {
+        let dot = 1;
+        if (hit.face) {
+          normalMatrix.getNormalMatrix(hit.object.matrixWorld);
+          const n = hit.face.normal.clone().applyMatrix3(normalMatrix).normalize();
+          // Double-sided cloth: either winding is the outside as seen from this side.
+          dot = Math.abs(n.dot(axis.normal));
+        }
+        facing.push(THREE.MathUtils.smoothstep(dot, 0.12, 0.42));
+      }
       gridIndex[i * (cols + 1) + j] = positions.length / 3;
       positions.push(point.x, point.y, point.z);
       uvs.push(u, v);
@@ -159,5 +179,30 @@ export function surfaceDecalGeometry({
   geometry.setAttribute("uv", new THREE.Float32BufferAttribute(uvs, 2));
   geometry.setIndex(indices);
   geometry.computeVertexNormals();
+
+  if (edgeFade) {
+    // Grid distance from each vertex to the nearest missing cell (or the patch border).
+    const FADE_STEPS = 3;
+    const colours = new Float32Array((positions.length / 3) * 4);
+    for (let i = 0; i <= rows; i++) {
+      for (let j = 0; j <= cols; j++) {
+        const vi = gridIndex[i * (cols + 1) + j];
+        if (vi < 0) continue;
+        let nearest = FADE_STEPS;
+        for (let di = -FADE_STEPS; di <= FADE_STEPS; di++) {
+          for (let dj = -FADE_STEPS; dj <= FADE_STEPS; dj++) {
+            const ni = i + di;
+            const nj = j + dj;
+            const missing = ni < 0 || nj < 0 || ni > rows || nj > cols || gridIndex[ni * (cols + 1) + nj] < 0;
+            if (missing) nearest = Math.min(nearest, Math.max(Math.abs(di), Math.abs(dj)) - 1);
+          }
+        }
+        const edge = THREE.MathUtils.smoothstep(nearest / FADE_STEPS, 0, 1);
+        const alpha = Math.min(edge, facing[vi] ?? 1);
+        colours.set([1, 1, 1, alpha], vi * 4);
+      }
+    }
+    geometry.setAttribute("color", new THREE.Float32BufferAttribute(colours, 4));
+  }
   return geometry;
 }
