@@ -217,6 +217,39 @@ function fileToDataUrl(file: File): Promise<string> {
   });
 }
 
+/** Browser-local autosave. Account saves still go to the API; this protects unsaved work. */
+const AUTOSAVE_KEY = "spized.studio.autosave.v1";
+const AUTOSAVE_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
+
+function readAutosave(): { config: DesignConfig; savedAt: number } | null {
+  try {
+    const raw = window.localStorage.getItem(AUTOSAVE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { config?: DesignConfig; savedAt?: number };
+    if (!parsed.config || !parsed.savedAt || Date.now() - parsed.savedAt > AUTOSAVE_MAX_AGE_MS) return null;
+    return { config: parsed.config, savedAt: parsed.savedAt };
+  } catch {
+    return null;
+  }
+}
+
+function writeAutosave(config: DesignConfig): "saved" | "saved-without-artwork" | "failed" {
+  const write = (value: DesignConfig) =>
+    window.localStorage.setItem(AUTOSAVE_KEY, JSON.stringify({ config: value, savedAt: Date.now() }));
+  try {
+    write(config);
+    return "saved";
+  } catch {
+    // Uploaded artwork is stored as data URLs and can exceed the browser quota.
+    try {
+      write({ ...config, logos: [] });
+      return "saved-without-artwork";
+    } catch {
+      return "failed";
+    }
+  }
+}
+
 export function DesignStudioPage() {
   const router = useRouter();
   const { token } = useAuth();
@@ -226,6 +259,11 @@ export function DesignStudioPage() {
 
   const apiRef = useRef<StudioApi | null>(null);
   const [viewNonce, setViewNonce] = useState(0);
+  /** Autosave stays off until the starting design is settled, so it never overwrites a draft with the default kit. */
+  const [autosaveReady, setAutosaveReady] = useState(false);
+  const [autosaveState, setAutosaveState] = useState<"idle" | "saved" | "saved-without-artwork" | "failed">("idle");
+  const [restoredAt, setRestoredAt] = useState<number | null>(null);
+  const seededRef = useRef(false);
   const [modelStatus, setModelStatus] = useState<"glb" | "fallback">("fallback");
   // Catalogue product this design was opened from. It keeps the real product slug, name
   // and sizes for the cart handoff instead of the generic garment entry.
@@ -315,7 +353,17 @@ export function DesignStudioPage() {
     const base = params.get("base");
     const accent = params.get("accent");
     const pattern = params.get("pattern");
-    if (!base && !accent && !pattern) return;
+    if (!base && !accent && !pattern) {
+      // No link told us what to open: bring back the visitor's own unsaved draft.
+      if (!seededRef.current) {
+        const draft = readAutosave();
+        if (draft) {
+          load(normaliseConfig(draft.config, (draft.config.productId as GarmentId) ?? "cricket-jersey"));
+          setRestoredAt(draft.savedAt);
+        }
+      }
+      return;
+    }
     const hex = /^#?[0-9a-fA-F]{6}$/;
     const seed = defaultConfig(requested ?? "cricket-jersey");
     load({
@@ -330,6 +378,24 @@ export function DesignStudioPage() {
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  // Any URL seed above has run by the time this effect does; from here on, edits autosave.
+  useEffect(() => {
+    seededRef.current = true;
+    const id = window.setTimeout(() => setAutosaveReady(true), 0);
+    return () => window.clearTimeout(id);
+  }, []);
+
+  useEffect(() => {
+    if (!autosaveReady) return;
+    const id = window.setTimeout(() => setAutosaveState(writeAutosave(config)), 700);
+    return () => window.clearTimeout(id);
+  }, [config, autosaveReady]);
+
+  const startFresh = () => {
+    load(defaultConfig(config.productId));
+    setRestoredAt(null);
+  };
 
   const setView = useCallback(
     (view: ViewPreset) => {
@@ -709,6 +775,34 @@ export function DesignStudioPage() {
             </button>
           </div>
         )}
+
+        {restoredAt && (
+          <div
+            className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-navy/20 bg-navy/5 px-3 py-2 text-sm text-navy"
+            role="status"
+          >
+            <Check size={16} />
+            <span className="flex-1">
+              Welcome back — your last design from{" "}
+              {new Date(restoredAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })} was restored
+              from this browser.
+            </span>
+            <Button variant="secondary" size="sm" onClick={startFresh}>
+              Start fresh
+            </Button>
+            <button onClick={() => setRestoredAt(null)} aria-label="Dismiss message">
+              <X size={14} />
+            </button>
+          </div>
+        )}
+
+        {/* Quiet autosave indicator: reassures without stealing attention. */}
+        <p className="mt-2 text-right text-[11px] text-white/40" aria-live="polite">
+          {autosaveState === "saved" && "Draft autosaved in this browser"}
+          {autosaveState === "saved-without-artwork" &&
+            "Draft autosaved (uploaded artwork is too large for browser storage — save to your account to keep it)"}
+          {autosaveState === "failed" && "Autosave unavailable in this browser — use Save to keep your design"}
+        </p>
 
         <div className="mt-4 grid gap-4 xl:grid-cols-[320px_minmax(0,1fr)_300px]">
           {/* LEFT — tabbed design controls: Design / Colour / Pattern / Gradient /
