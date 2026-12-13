@@ -3,7 +3,7 @@ import { Reflector } from "@nestjs/core";
 import { ROLES_KEY } from "./roles.decorator";
 
 /**
- * Role guard for the AI administration endpoints. JwtAuthGuard runs first and
+ * Role guard (AI administration, order fulfilment, payments). JwtAuthGuard runs first and
  * populates req.user; this only decides whether that role may manage providers.
  */
 @Injectable()
@@ -20,7 +20,7 @@ export class RolesGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<{ user?: { role?: string } }>();
     const role = request.user?.role;
     if (!role || !required.includes(role)) {
-      throw new ForbiddenException("Administrator access is required for AI provider management.");
+      throw new ForbiddenException("Your account does not have access to this action.");
     }
     return true;
   }

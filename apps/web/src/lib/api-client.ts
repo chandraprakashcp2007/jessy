@@ -66,6 +66,9 @@ export interface ApiCartSummary {
   shipping: number;
   tax: number;
   total: number;
+  /** Coupon the server applied; the discount above already reflects it. */
+  couponCode?: string;
+  couponPercent?: number;
 }
 
 export interface ApiCart {
@@ -289,6 +292,10 @@ export async function removeCartItem(auth: string, itemId: string): Promise<ApiC
   const data = (payload?.data as ApiCartItem[]) ?? [];
   const summary = (payload?.summary as ApiCartSummary) ?? { itemsAmount: 0, discount: 0, shipping: 0, tax: 0, total: 0 };
   return { data, summary };
+}
+
+export async function removeCartCoupon(auth: string): Promise<void> {
+  await request<unknown>("/cart/coupon", { method: "DELETE", auth });
 }
 
 export async function applyCartCoupon(auth: string, code: string): Promise<{
@@ -876,6 +883,47 @@ export interface ApiPaymentIntent {
   paymentUrl?: string;
 }
 
+export interface ApiPaymentGatewayStatus {
+  mode: "live" | "test" | "unavailable";
+  provider: "razorpay" | "cashfree";
+  message: string;
+}
+
+export interface ApiCheckoutSession {
+  mode: "live" | "test";
+  provider: "razorpay";
+  keyId?: string;
+  providerOrderId?: string;
+  amount: number;
+  currency: string;
+  orderId: string;
+  orderNumber: string;
+  prefill?: { email?: string; contact?: string };
+}
+
+/** Whether this server can take real payments, is in local test mode, or cannot take payment. */
+export async function fetchPaymentStatus(): Promise<ApiPaymentGatewayStatus> {
+  return request<ApiPaymentGatewayStatus>("/payments/status");
+}
+
+export async function startPaymentCheckout(auth: string, orderId: string): Promise<ApiCheckoutSession> {
+  return request<ApiCheckoutSession>("/payments/checkout", { method: "POST", body: { orderId }, auth });
+}
+
+export async function verifyPaymentCheckout(
+  auth: string,
+  body: {
+    orderId: string;
+    razorpay_order_id?: string;
+    razorpay_payment_id?: string;
+    razorpay_signature?: string;
+    testPayment?: boolean;
+  }
+): Promise<ApiOrder> {
+  return request<ApiOrder>("/payments/checkout/verify", { method: "POST", body, auth });
+}
+
+/** @deprecated Customer payments use startPaymentCheckout + verifyPaymentCheckout. */
 export async function createPaymentIntent(
   auth: string,
   body: {

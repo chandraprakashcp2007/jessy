@@ -1,74 +1,156 @@
-import { Controller, Post, Get, Body, Param, UseGuards, Req, Headers, Query } from "@nestjs/common";
+import {
+  Controller,
+  Post,
+  Get,
+  Body,
+  UseGuards,
+  Req,
+  Headers,
+  HttpCode,
+  NotFoundException,
+  BadRequestException,
+  UnauthorizedException,
+  ConflictException,
+} from "@nestjs/common";
 import { Request as ExpressRequest } from "express";
-import { ApiTags, ApiOperation, ApiBearerAuth, ApiResponse } from "@nestjs/swagger";
+import { ApiTags, ApiOperation, ApiBearerAuth } from "@nestjs/swagger";
 import { PaymentsService } from "./payments.service";
+import { OrdersService } from "../orders/orders.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
+import { Roles } from "../ai/roles.decorator";
+import { RolesGuard } from "../ai/roles.guard";
+
+type RawRequest = ExpressRequest & { rawBody?: Buffer };
 
 @ApiTags("payments")
-@ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
 @Controller("payments")
 export class PaymentsController {
-  constructor(private readonly payments: PaymentsService) {}
+  constructor(
+    private readonly payments: PaymentsService,
+    private readonly orders: OrdersService
+  ) {}
 
-  @Post("intent")
-  @ApiOperation({ summary: "Create a payment intent for the current order" })
-  async createIntent(
-    @Req() req: ExpressRequest,
-    @Body() body: { amount: number; currency?: string; receipt?: string; customerEmail: string; customerPhone?: string; paymentMethod?: string }
-  ) {
-    const result = await this.payments.createIntent((req.user as any).id, body);
+  @Get("status")
+  @ApiOperation({ summary: "Whether online payment is live, in local test mode, or unavailable" })
+  status() {
+    return { success: true, data: this.payments.status() };
+  }
+
+  /** Step 1: create the gateway order for one of the caller's unpaid orders. */
+  @Post("checkout")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @ApiOperation({ summary: "Start payment for an order the caller owns" })
+  async startCheckout(@Req() req: ExpressRequest, @Body() body: { orderId: string }) {
+    const order = await this.ownedOrder(req, body?.orderId);
+    if (order.paymentStatus === "CAPTURED") throw new ConflictException("This order is already paid.");
+
+    const gateway = await this.payments.createGatewayOrder({
+      amountRupees: order.totalAmount,
+      receipt: order.orderNumber,
+      spizedOrderId: order.id,
+    });
+    if (gateway.providerOrderId) await this.orders.attachProviderOrder(order.id, gateway.providerOrderId);
+
     return {
       success: true,
-      data: result,
-      message:
-        result.provider === "razorpay" || result.provider === "cashfree"
-          ? "Payment intent created. In production, this returns a real provider client secret and payment URL."
-          : "Payment intent created in demo mode.",
+      data: {
+        ...gateway,
+        orderId: order.id,
+        orderNumber: order.orderNumber,
+        prefill: { email: order.contactEmail, contact: order.contactPhone },
+      },
     };
   }
 
-  @Post("verify")
-  @ApiOperation({ summary: "Verify a payment webhook signature" })
-  async verify(
-    @Headers("x-razorpay-signature") razorpaySignature?: string,
-    @Headers("cf-webhook-signature") cashfreeSignature?: string,
-    @Body() body?: any,
-    @Query("provider") provider?: string
-  ) {
-    const providerType = (provider || this.normalizeProviderFromBody(body) || "razorpay") as "razorpay" | "cashfree";
-    const signature = razorpaySignature ?? cashfreeSignature;
-    if (!signature) {
-      return { success: false, message: "No signature header provided." };
+  /** Step 2: the browser returns Razorpay's signed result; the server verifies it. */
+  @Post("checkout/verify")
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard)
+  @HttpCode(200)
+  @ApiOperation({ summary: "Verify a completed payment and mark the order paid" })
+  async verifyCheckout(
+    @Req() req: ExpressRequest,
+    @Body()
+    body: {
+      orderId: string;
+      razorpay_order_id?: string;
+      razorpay_payment_id?: string;
+      razorpay_signature?: string;
+      testPayment?: boolean;
     }
-    const payload = JSON.stringify(body);
-    const valid = await this.payments.verifyPaymentSignature(providerType, payload, signature);
-    return { success: true, data: { provider: providerType, valid } };
+  ) {
+    const order = await this.ownedOrder(req, body?.orderId);
+    if (order.paymentStatus === "CAPTURED") return { success: true, data: order, message: "Already paid." };
+
+    if (this.payments.mode === "test") {
+      if (!body.testPayment) throw new BadRequestException("This server is in local test mode.");
+      const paid = await this.orders.markPaid(order.id, {
+        provider: "razorpay",
+        providerPaymentId: `test_${Date.now()}`,
+        mode: "TEST",
+      });
+      return { success: true, data: paid, message: "Test payment recorded. No money was charged." };
+    }
+
+    if (this.payments.mode !== "live") {
+      throw new BadRequestException("Online payment is not configured on this server.");
+    }
+    if (!order.providerOrderId || body.razorpay_order_id !== order.providerOrderId) {
+      throw new BadRequestException("This payment does not belong to this order.");
+    }
+    const valid = this.payments.verifyCheckoutSignature(
+      body.razorpay_order_id ?? "",
+      body.razorpay_payment_id ?? "",
+      body.razorpay_signature ?? ""
+    );
+    if (!valid) throw new UnauthorizedException("Payment signature could not be verified. You have not been charged twice; please contact support if money left your account.");
+
+    const paid = await this.orders.markPaid(order.id, {
+      provider: "razorpay",
+      providerPaymentId: body.razorpay_payment_id!,
+      mode: "LIVE",
+    });
+    return { success: true, data: paid, message: "Payment verified." };
   }
 
-  @Post("capture")
-  @ApiOperation({ summary: "Capture a payment (production only, requires credentials)" })
-  async capture(@Body() body: { provider: "razorpay" | "cashfree"; paymentId: string; amount?: number }) {
-    const result = await this.payments.capturePayment(body.provider, body.paymentId, body.amount);
-    return { success: true, data: result };
+  /**
+   * Razorpay webhook. No JWT: Razorpay calls this server-to-server. Authenticity comes
+   * from X-Razorpay-Signature over the raw body (main.ts enables rawBody).
+   */
+  @Post("webhook/razorpay")
+  @HttpCode(200)
+  @ApiOperation({ summary: "Razorpay webhook (signature verified)" })
+  async razorpayWebhook(@Req() req: RawRequest, @Headers("x-razorpay-signature") signature?: string) {
+    if (!this.payments.verifyWebhook(req.rawBody, signature)) {
+      throw new UnauthorizedException("Invalid webhook signature.");
+    }
+    const event = req.body as {
+      event?: string;
+      payload?: { payment?: { entity?: { id?: string; order_id?: string } } };
+    };
+    const entity = event.payload?.payment?.entity;
+    if ((event.event === "payment.captured" || event.event === "order.paid") && entity?.order_id && entity.id) {
+      await this.orders.markPaidByProviderOrder(entity.order_id, entity.id);
+    }
+    return { received: true };
   }
 
   @Post("refund")
-  @ApiOperation({ summary: "Refund a payment (production only, requires credentials)" })
+  @ApiBearerAuth()
+  @UseGuards(JwtAuthGuard, RolesGuard)
+  @Roles("SUPER_ADMIN")
+  @ApiOperation({ summary: "Refund a payment (staff only; requires a live gateway)" })
   async refund(@Body() body: { provider: "razorpay" | "cashfree"; paymentId: string; amount?: number }) {
-    const result = await this.payments.refundPayment(body.provider, body.paymentId, body.amount);
-    return { success: true, data: result };
+    return this.payments.refundPayment(body.provider, body.paymentId, body.amount);
   }
 
-  @Get("webhook/:webhookId")
-  @ApiOperation({ summary: "Check webhook processing status" })
-  async webhookStatus(@Param("webhookId") webhookId: string) {
-    return this.payments.webhookStatus(webhookId);
-  }
-
-  private normalizeProviderFromBody(body: any): string | undefined {
-    if (body.entity?.startsWith("payment_order")) return "razorpay";
-    if (body.order_id || body.payment_link_id) return "cashfree";
-    return undefined;
+  private async ownedOrder(req: ExpressRequest, orderId?: string) {
+    if (!orderId || typeof orderId !== "string") throw new BadRequestException("orderId is required.");
+    const order = await this.orders.findOne(orderId);
+    if (!order || order.userId !== (req.user as { id?: string } | undefined)?.id) {
+      throw new NotFoundException("Order not found.");
+    }
+    return order;
   }
 }

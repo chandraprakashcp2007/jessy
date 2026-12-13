@@ -44,6 +44,25 @@ export interface CartItem {
 @Injectable()
 export class CartService implements OnModuleInit {
   private carts = new Map<string, CartItem[]>();
+  /** Coupon applied to each user's cart. The discount is computed here, never by the browser. */
+  private appliedCoupons = new Map<string, { code: string; percent: number }>();
+
+  /**
+   * Valid codes come from COUPON_CODES ("CODE:percent,CODE2:percent"). Outside production
+   * the development code SAVE10 exists when nothing is configured; production has no
+   * coupons until the business configures them.
+   */
+  private couponTable(): Map<string, number> {
+    const env = process.env as Record<string, string | undefined>;
+    const raw = env["COUPON_CODES"] ?? (env["NODE_ENV"] === "production" ? "" : "SAVE10:10");
+    const table = new Map<string, number>();
+    for (const entry of raw.split(",")) {
+      const [code, percent] = entry.split(":").map((part) => part?.trim());
+      const value = Number(percent);
+      if (code && Number.isFinite(value) && value > 0 && value <= 90) table.set(code.toUpperCase(), value);
+    }
+    return table;
+  }
 
   constructor(private readonly products: ProductsService) {}
 
@@ -111,13 +130,24 @@ export class CartService implements OnModuleInit {
   async getCart(userId: string) {
     const items = await this.withImages(this.carts.get(userId) ?? []);
     const itemsAmount = items.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
-    const discount = 0;
+    const coupon = items.length ? this.appliedCoupons.get(userId) : undefined;
+    const discount = coupon ? Math.round(itemsAmount * (coupon.percent / 100)) : 0;
     const shipping = itemsAmount > 1999 || itemsAmount === 0 ? 0 : 99;
     const tax = 0;
     const total = itemsAmount - discount + shipping + tax;
     return {
       data: items.map((i) => ({ ...i, lineTotal: i.unitPrice * i.quantity })),
-      summary: { itemsAmount, discount, shipping, tax, total, currency: "INR", persistence: "memory" },
+      summary: {
+        itemsAmount,
+        discount,
+        shipping,
+        tax,
+        total,
+        currency: "INR",
+        persistence: "memory",
+        couponCode: coupon?.code,
+        couponPercent: coupon?.percent,
+      },
     };
   }
 
@@ -188,6 +218,7 @@ export class CartService implements OnModuleInit {
 
   async clearCart(userId: string) {
     this.carts.delete(userId);
+    this.appliedCoupons.delete(userId);
     return {
       success: true,
       data: { data: [], summary: { itemsAmount: 0, discount: 0, shipping: 0, tax: 0, total: 0 } },
@@ -195,10 +226,17 @@ export class CartService implements OnModuleInit {
   }
 
   async applyCoupon(userId: string, code: string) {
-    const normalised = code.trim().toUpperCase();
-    if (normalised === "SAVE10") {
-      return { success: true, data: { code: normalised, discountPercent: 10 }, message: "Coupon applied." };
+    const normalised = (code ?? "").trim().toUpperCase();
+    const percent = this.couponTable().get(normalised);
+    if (percent) {
+      this.appliedCoupons.set(userId, { code: normalised, percent });
+      return { success: true, data: { code: normalised, discountPercent: percent }, message: "Coupon applied." };
     }
     return { success: false, message: "Invalid or expired coupon code." };
+  }
+
+  async removeCoupon(userId: string) {
+    this.appliedCoupons.delete(userId);
+    return { success: true };
   }
 }

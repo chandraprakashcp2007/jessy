@@ -24,7 +24,10 @@ const DEMO_USERS = new Map<string, UserRecord & { refreshTokens: Set<string> }>(
 @Injectable()
 export class AuthService {
   constructor(private readonly jwtService: JwtService) {
-    // Seed a demo admin + customer so the API is usable without a database.
+    // Seed a demo admin + customer so the API is usable without a database. Never in
+    // production: the passwords are public in this repository.
+    const env = process.env as Record<string, string | undefined>;
+    if (env["NODE_ENV"] === "production" && env["SEED_DEMO_ACCOUNTS"] !== "true") return;
     DEMO_USERS.set("admin@spized.in", {
       id: "usr_admin",
       email: "admin@spized.in",

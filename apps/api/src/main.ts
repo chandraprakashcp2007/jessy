@@ -6,8 +6,23 @@ import { AppModule } from "./app.module";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { join } from "path";
 
+/**
+ * Refuse to start a production API with the well-known development fallback secrets:
+ * anyone could forge an admin token with them.
+ */
+function assertProductionSecrets() {
+  const env = process.env as Record<string, string | undefined>;
+  if (env["NODE_ENV"] !== "production") return;
+  const missing = ["JWT_SECRET", "JWT_REFRESH_SECRET"].filter((key) => !env[key] || env[key]!.length < 32);
+  if (missing.length) {
+    throw new Error(`Refusing to start in production: set ${missing.join(" and ")} (at least 32 characters).`);
+  }
+}
+
 async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
+  assertProductionSecrets();
+  // rawBody: payment webhooks are verified against the exact bytes Razorpay signed.
+  const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
 
   // Studio uploads send base64 images as JSON; allow up to 6 MB at the parser level.
   // Per-image limits (2 MB) and magic-byte validation are enforced in DesignsService.

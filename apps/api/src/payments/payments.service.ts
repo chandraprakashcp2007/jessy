@@ -1,171 +1,137 @@
-import { Injectable, BadRequestException, InternalServerErrorException } from "@nestjs/common";
+import { Injectable, BadRequestException, BadGatewayException, ServiceUnavailableException } from "@nestjs/common";
+import { createHmac, timingSafeEqual } from "crypto";
 
 // ----------------------------------------------------------------------
-// Payments — Razorpay / Cashfree backend proxy
-// Payments are initiated and verified server-side only. Card details are
-// never stored. Webhooks are verified with provider signatures.
+// Payments — Razorpay (server-verified)
 //
-// DEMO MODE: when payment credentials are not configured, this service
-// provides realistic placeholder flows so the checkout UX is testable.
+// An order is marked paid only after one of these server-side checks:
+//   1. Razorpay Checkout returns { order_id, payment_id, signature } and the signature
+//      HMAC-SHA256(order_id + "|" + payment_id, KEY_SECRET) matches (constant-time).
+//   2. A Razorpay webhook arrives whose raw body matches X-Razorpay-Signature computed
+//      with RAZORPAY_WEBHOOK_SECRET.
+//
+// Modes:
+//   live        — RAZORPAY_KEY_ID and RAZORPAY_KEY_SECRET are set.
+//   test        — no keys, PAYMENTS_TEST_MODE=true, and NODE_ENV is not "production".
+//                 For local development only. Orders are flagged paymentMode "TEST" and
+//                 the UI says no money was charged.
+//   unavailable — anything else. Checkout refuses to take payment instead of faking it.
+//
+// Cashfree keys are recognised but its checkout is not wired; it reports unavailable.
 // ----------------------------------------------------------------------
 
 export type Provider = "razorpay" | "cashfree";
+export type PaymentMode = "live" | "test" | "unavailable";
 
-export interface CreatePaymentIntentInput {
-  amount: number; // INR paise-safe integer
-  currency?: string;
-  receipt?: string;
-  customerEmail: string;
-  customerPhone?: string;
-  paymentMethod?: string;
-}
-
-export interface CreatePaymentIntentResult {
+export interface GatewayOrder {
+  mode: PaymentMode;
   provider: Provider;
-  providerPaymentId?: string;
-  clientSecret?: string;
-  redirectUrl?: string;
-  paymentUrl?: string;
+  /** Public key id for Razorpay Checkout. Never the secret. */
+  keyId?: string;
+  providerOrderId?: string;
+  amount: number; // paise
+  currency: string;
 }
 
 const env = process.env as Record<string, string | undefined>;
+
+function safeEqualHex(expected: string, received: string): boolean {
+  const a = Buffer.from(expected, "utf8");
+  const b = Buffer.from(received, "utf8");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
 
 @Injectable()
 export class PaymentsService {
   private provider: Provider = (env["PAYMENT_PROVIDER"] || "razorpay") as Provider;
   private razorpayKeyId = env["RAZORPAY_KEY_ID"] || "";
   private razorpayKeySecret = env["RAZORPAY_KEY_SECRET"] || "";
-  private cashfreeAppId = env["CASHFREE_APP_ID"] || "";
-  private cashfreeSecretKey = env["CASHFREE_SECRET_KEY"] || "";
+  private razorpayWebhookSecret = env["RAZORPAY_WEBHOOK_SECRET"] || "";
   private razorpayBaseUrl = env["RAZORPAY_API_BASE_URL"] || "https://api.razorpay.com/v1";
-  private cashfreeBaseUrl = env["CASHFREE_API_BASE_URL"] || "https://api.cashfree.com/pg";
-  private appUrl = env["NEXT_PUBLIC_APP_URL"] || "http://localhost:3000";
 
-  private live =
-    (this.provider === "razorpay" && Boolean(this.razorpayKeyId && this.razorpayKeySecret)) ||
-    (this.provider === "cashfree" && Boolean(this.cashfreeAppId && this.cashfreeSecretKey));
+  readonly mode: PaymentMode = (() => {
+    if (this.provider === "razorpay" && this.razorpayKeyId && this.razorpayKeySecret) return "live";
+    if (env["PAYMENTS_TEST_MODE"] === "true" && env["NODE_ENV"] !== "production") return "test";
+    return "unavailable";
+  })();
 
-  async createIntent(userId: string, input: CreatePaymentIntentInput): Promise<CreatePaymentIntentResult> {
-    if (input.amount <= 0) {
-      throw new BadRequestException("Invalid order amount.");
-    }
-
-    if (!this.live) {
-      const providerPaymentId = `pi_demo_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-      const clientSecret = `demo_secret_${Date.now()}`;
-      return {
-        provider: this.provider,
-        providerPaymentId,
-        clientSecret,
-        paymentUrl: `/checkout/pay?intent=${providerPaymentId}`,
-        redirectUrl: `${this.appUrl}/checkout/confirm`,
-      };
-    }
-
-    if (this.provider === "razorpay") {
-      return this.createRazorpayIntent(input);
-    }
-    return this.createCashfreeIntent(input);
+  status() {
+    return {
+      mode: this.mode,
+      provider: this.provider,
+      webhookConfigured: Boolean(this.razorpayWebhookSecret),
+      message:
+        this.mode === "live"
+          ? "Online payment is live."
+          : this.mode === "test"
+            ? "Local test mode: payments are simulated and no money is charged."
+            : "Online payment is not configured on this server.",
+    };
   }
 
-  private async createRazorpayIntent(input: CreatePaymentIntentInput): Promise<CreatePaymentIntentResult> {
-    const response = await fetch(`${this.razorpayBaseUrl}/payment_orders`, {
+  /** Creates the gateway-side order that Razorpay Checkout pays against. */
+  async createGatewayOrder(input: { amountRupees: number; receipt: string; spizedOrderId: string }): Promise<GatewayOrder> {
+    const amount = Math.round(input.amountRupees * 100);
+    if (!Number.isFinite(amount) || amount <= 0) throw new BadRequestException("Invalid order amount.");
+
+    if (this.mode === "unavailable") {
+      throw new ServiceUnavailableException(
+        "Online payment is not configured yet, so this order cannot be paid here. Your order is saved; please contact us to complete payment."
+      );
+    }
+    if (this.mode === "test") {
+      return { mode: "test", provider: "razorpay", amount, currency: "INR" };
+    }
+
+    const response = await fetch(`${this.razorpayBaseUrl}/orders`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
         Authorization: "Basic " + Buffer.from(`${this.razorpayKeyId}:${this.razorpayKeySecret}`).toString("base64"),
       },
       body: JSON.stringify({
-        amount: input.amount,
-        currency: input.currency || "INR",
-        receipt: input.receipt || `spz_${Date.now()}`,
-        customer: { name: "", email: input.customerEmail, contact: input.customerPhone },
-        payment_method: ["upi", "card", "netbanking", "wallet"].filter(Boolean),
+        amount,
+        currency: "INR",
+        receipt: input.receipt.slice(0, 40),
+        notes: { spized_order_id: input.spizedOrderId },
       }),
     });
-
     if (!response.ok) {
-      throw new InternalServerErrorException(`Payment order creation failed: ${response.status}`);
+      throw new BadGatewayException(`The payment gateway did not create the payment (HTTP ${response.status}).`);
     }
-
-    const json = (await response.json()) as Record<string, any>;
+    const json = (await response.json()) as { id?: string; amount?: number; currency?: string };
+    if (!json.id) throw new BadGatewayException("The payment gateway returned no order id.");
     return {
+      mode: "live",
       provider: "razorpay",
-      providerPaymentId: json["id"] as string,
-      clientSecret: json["client_secret"] as string,
-      paymentUrl: (json["short_url"] || json["instrument_response"]?.["url"]) as string,
-      redirectUrl: (json["notes"]?.["redirect_url"] as string) || `${this.appUrl}/checkout/confirm`,
+      keyId: this.razorpayKeyId,
+      providerOrderId: json.id,
+      amount: json.amount ?? amount,
+      currency: json.currency ?? "INR",
     };
   }
 
-  private async createCashfreeIntent(input: CreatePaymentIntentInput): Promise<CreatePaymentIntentResult> {
-    const response = await fetch(`${this.cashfreeBaseUrl}/payment_links`, {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "X-API-Key": this.cashfreeAppId,
-        "X-API-Secret": this.cashfreeSecretKey,
-      },
-      body: JSON.stringify({
-        order_id: `spz_${Date.now()}`,
-        customer_details: { email: input.customerEmail, phone: input.customerPhone },
-        order_amount: input.amount,
-        order_currency: input.currency || "INR",
-        payment_method: "ALL",
-      }),
-    });
-
-    if (!response.ok) {
-      throw new InternalServerErrorException(`Cashfree payment link creation failed: ${response.status}`);
-    }
-
-    const json = (await response.json()) as Record<string, any>;
-    return {
-      provider: "cashfree",
-      providerPaymentId: (json["payment_link_id"] || json["order_id"]) as string,
-      paymentUrl: json["payment_link_url"] as string,
-      redirectUrl: json["payment_link_url"] as string,
-    };
+  /** Verifies the signature Razorpay Checkout hands to the browser after payment. */
+  verifyCheckoutSignature(providerOrderId: string, providerPaymentId: string, signature: string): boolean {
+    if (this.mode !== "live" || !providerOrderId || !providerPaymentId || !signature) return false;
+    const expected = createHmac("sha256", this.razorpayKeySecret)
+      .update(`${providerOrderId}|${providerPaymentId}`)
+      .digest("hex");
+    return safeEqualHex(expected, signature);
   }
 
-  async verifyPaymentSignature(provider: Provider, payload: string, signature: string): Promise<boolean> {
-    if (!this.live) {
-      return true;
-    }
-
-    if (provider === "razorpay") {
-      const expected = this.hmacSha256(payload, this.razorpayKeySecret || "");
-      return expected === signature;
-    }
-
-    if (provider === "cashfree") {
-      const secret = env["CASHFREE_WEBHOOK_SECRET"] || "";
-      const expected = this.hmacSha256(payload, secret);
-      return expected === signature;
-    }
-
-    return false;
+  /** Verifies a webhook against the exact raw request bytes. */
+  verifyWebhook(rawBody: Buffer | undefined, signature: string | undefined): boolean {
+    if (!this.razorpayWebhookSecret || !rawBody || !signature) return false;
+    const expected = createHmac("sha256", this.razorpayWebhookSecret).update(rawBody).digest("hex");
+    return safeEqualHex(expected, signature);
   }
 
-  async capturePayment(provider: Provider, paymentId: string, amount?: number) {
-    if (!this.live) {
-      return { success: true, message: "Payment captured (demo)." };
-    }
-    throw new InternalServerErrorException("Payment capture requires live provider configuration.");
-  }
-
-  async refundPayment(provider: Provider, paymentId: string, amount?: number) {
-    if (!this.live) {
-      return { success: true, message: "Refund issued (demo)." };
-    }
-    throw new InternalServerErrorException("Refunds require live provider configuration.");
-  }
-
-  private hmacSha256(data: string, secret: string): string {
-    return require("crypto").createHmac("sha256", secret).update(data).digest("hex");
-  }
-
-  async webhookStatus(webhookId: string) {
-    return { webhookId, status: "processed", processedAt: new Date().toISOString() };
+  async refundPayment(_provider: Provider, _paymentId: string, _amount?: number): Promise<never> {
+    throw new ServiceUnavailableException(
+      this.mode === "live"
+        ? "Refunds are issued from the Razorpay dashboard; API refunds are not wired yet."
+        : "Refunds need a live payment gateway."
+    );
   }
 }

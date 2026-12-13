@@ -41,6 +41,12 @@ export class CartController {
     return this.cart.applyCoupon((req.user as any).id, body.code);
   }
 
+  @Delete("coupon")
+  @ApiOperation({ summary: "Remove the coupon from the cart" })
+  async removeCoupon(@Req() req: ExpressRequest) {
+    return this.cart.removeCoupon((req.user as any).id);
+  }
+
   @Post("clear")
   @ApiOperation({ summary: "Clear the cart" })
   async clearCart(@Req() req: ExpressRequest) {

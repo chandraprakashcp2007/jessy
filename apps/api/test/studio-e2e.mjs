@@ -187,9 +187,38 @@ const order = await api("/orders", {
     paymentMethod: "UPI",
   },
 });
+// Orders are built from the server-side cart (which may hold other lines too), so look
+// for the design line rather than assuming it is first.
+const designLine = order.json.data?.items?.find((item) => item.designId === designId);
 check(
   "order keeps design reference + customisation",
-  Boolean(order.json.data?.id) && order.json.data?.items?.[0]?.designId === designId && Boolean(order.json.data?.items?.[0]?.designData)
+  Boolean(order.json.data?.id) && Boolean(designLine?.designData)
+);
+check(
+  "order prices come from the server cart, not the request",
+  designLine?.unitPrice === cartItem?.unitPrice &&
+    order.json.data?.itemsAmount === cart.json.summary?.itemsAmount,
+  `order ${order.json.data?.itemsAmount} vs cart ${cart.json.summary?.itemsAmount}`
+);
+
+// A customer may never mark their own order paid.
+const selfConfirm = await api(`/orders/${order.json.data?.id}/payment/confirm`, {
+  method: "POST",
+  token: customer,
+  body: { providerPaymentId: "fake", provider: "razorpay" },
+});
+check("customer cannot self-confirm payment", selfConfirm.status === 403, `status ${selfConfirm.status}`);
+
+const forgedVerify = await api("/payments/checkout/verify", {
+  method: "POST",
+  token: customer,
+  body: { orderId: order.json.data?.id, razorpay_order_id: "order_x", razorpay_payment_id: "pay_x", razorpay_signature: "00" },
+});
+const afterForge = await api(`/orders/${order.json.data?.id}`, { token: customer });
+check(
+  "forged payment signature does not mark the order paid",
+  forgedVerify.status >= 400 && afterForge.json.data?.paymentStatus === "PENDING",
+  `verify ${forgedVerify.status}, paymentStatus ${afterForge.json.data?.paymentStatus}`
 );
 
 const unauth = await api("/designs");

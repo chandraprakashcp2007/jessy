@@ -1,12 +1,15 @@
 "use client";
 
-// Checkout with a real payment step.
+// Checkout with a real, server-verified payment step.
 //
-// Backed by the API: cart (GET /cart), order creation (POST /orders), payment intent
-// (POST /payments/intent) and payment confirmation (POST /orders/:id/payment/confirm).
-// With no gateway keys configured the API runs its demo intent/confirm flow, so the whole
-// journey is testable end to end. Card details never leave the browser — only the method
-// and the last four digits are ever shown back to the user.
+// Flow: GET /cart → POST /orders (priced on the server from the cart) →
+// POST /payments/checkout (creates the Razorpay order) → Razorpay Checkout collects the
+// payment in its own secure window → POST /payments/checkout/verify (the API checks the
+// signature) → the order is marked paid. Card, UPI and bank details never touch this site.
+//
+// Without gateway keys the API reports "unavailable" and the pay button is disabled.
+// A developer can enable local test mode (PAYMENTS_TEST_MODE=true, never in production);
+// those orders are labelled as test payments with no money charged.
 
 import { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
@@ -43,13 +46,15 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import {
   applyCartCoupon,
-  clearCart,
-  confirmOrderPayment,
-  createPaymentIntent,
   fetchCart,
+  fetchPaymentStatus,
+  removeCartCoupon,
   placeOrder,
+  startPaymentCheckout,
+  verifyPaymentCheckout,
 } from "@/lib/api-client";
-import type { ApiCart, ApiOrder, ApiPaymentIntent } from "@/lib/api-client";
+import type { ApiCart, ApiOrder, ApiPaymentGatewayStatus } from "@/lib/api-client";
+import { openRazorpayCheckout } from "@/lib/razorpay";
 
 type Step = "address" | "payment";
 type PaymentMethodId = "upi" | "card" | "netbanking" | "wallet";
@@ -59,21 +64,15 @@ const EMPTY_CART: ApiCart = {
   summary: { itemsAmount: 0, discount: 0, shipping: 0, tax: 0, total: 0 },
 };
 
-const SHIPPING_FLAT = 99;
 const FREE_SHIPPING_OVER = 1999;
 
-const BANKS = [
-  "HDFC Bank",
-  "ICICI Bank",
-  "State Bank of India",
-  "Axis Bank",
-  "Kotak Mahindra Bank",
-  "Yes Bank",
-  "Punjab National Bank",
-  "Bank of Baroda",
-];
-
-const WALLETS = ["Paytm", "PhonePe", "Amazon Pay", "Mobikwik"];
+/** Razorpay Checkout's own method ids, used to open the window on the chosen method. */
+const RAZORPAY_METHOD: Record<PaymentMethodId, string> = {
+  upi: "upi",
+  card: "card",
+  netbanking: "netbanking",
+  wallet: "wallet",
+};
 
 const PAYMENT_METHODS: Array<{
   id: PaymentMethodId;
@@ -90,7 +89,9 @@ const PAYMENT_METHODS: Array<{
 
 interface Receipt {
   order: ApiOrder;
-  intent: ApiPaymentIntent;
+  /** LIVE: verified Razorpay payment. TEST: local simulation, no money charged. */
+  mode: "LIVE" | "TEST";
+  reference: string;
   methodLabel: string;
   paidAt: string;
 }
@@ -110,44 +111,16 @@ function emptyAddress(email: string) {
   };
 }
 
-/** Luhn check so an obviously invalid card is rejected before any request is made. */
-function luhnValid(value: string): boolean {
-  const digits = value.replace(/\D/g, "");
-  if (digits.length < 13 || digits.length > 19) return false;
-  let sum = 0;
-  let double = false;
-  for (let i = digits.length - 1; i >= 0; i -= 1) {
-    let digit = Number(digits[i]);
-    if (double) {
-      digit *= 2;
-      if (digit > 9) digit -= 9;
-    }
-    sum += digit;
-    double = !double;
-  }
-  return sum % 10 === 0;
-}
-
-function expiryValid(value: string): boolean {
-  const match = /^(\d{2})\/(\d{2})$/.exec(value.trim());
-  if (!match) return false;
-  const month = Number(match[1]);
-  if (month < 1 || month > 12) return false;
-  const year = 2000 + Number(match[2]);
-  const now = new Date();
-  return new Date(year, month, 1) > new Date(now.getFullYear(), now.getMonth(), 1);
-}
-
 function downloadReceipt(receipt: Receipt) {
   const lines = [
-    "SPIZED INDIA — PAYMENT RECEIPT",
+    receipt.mode === "TEST" ? "SPIZED INDIA — TEST ORDER (NO MONEY CHARGED)" : "SPIZED INDIA — PAYMENT RECEIPT",
     "----------------------------------------",
     `Order number:   ${receipt.order.orderNumber}`,
     `Order ID:       ${receipt.order.id}`,
     `Paid on:        ${receipt.paidAt}`,
     `Payment method: ${receipt.methodLabel}`,
-    `Gateway:        ${receipt.intent.provider}`,
-    `Reference:      ${receipt.intent.providerPaymentId ?? "—"}`,
+    `Gateway:        ${receipt.mode === "TEST" ? "Local test mode — not a real payment" : "Razorpay (verified)"}`,
+    `Reference:      ${receipt.reference}`,
     `Status:         ${receipt.order.paymentStatus}`,
     "",
     "Items",
@@ -193,10 +166,8 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
   const [notes, setNotes] = useState("");
 
   const [method, setMethod] = useState<PaymentMethodId>("upi");
-  const [upiId, setUpiId] = useState("");
-  const [card, setCard] = useState({ number: "", name: "", expiry: "", cvv: "" });
-  const [bank, setBank] = useState(BANKS[0]);
-  const [wallet, setWallet] = useState(WALLETS[0]);
+  const [paymentStatus, setPaymentStatus] = useState<ApiPaymentGatewayStatus | null>(null);
+  const [paymentStatusError, setPaymentStatusError] = useState(false);
 
   const [couponInput, setCouponInput] = useState("");
   const [coupon, setCoupon] = useState<{ code: string; percent: number } | null>(null);
@@ -205,6 +176,22 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
 
   const [pendingOrder, setPendingOrder] = useState<ApiOrder | null>(null);
   const [receipt, setReceipt] = useState<Receipt | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetchPaymentStatus()
+      .then((status) => {
+        if (!cancelled) setPaymentStatus(status);
+      })
+      .catch(() => {
+        if (!cancelled) setPaymentStatusError(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const canTakePayment = paymentStatus?.mode === "live" || paymentStatus?.mode === "test";
 
   useEffect(() => {
     if (!user?.email) return;
@@ -239,22 +226,13 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
 
   const items = cart?.data ?? [];
 
-  const totals = useMemo(() => {
-    const itemsAmount = items.reduce(
-      (sum, item) => sum + (item.lineTotal ?? item.unitPrice * item.quantity),
-      0
-    );
-    const discount = coupon ? Math.round(itemsAmount * (coupon.percent / 100)) : 0;
-    const shipping = itemsAmount === 0 ? 0 : itemsAmount > FREE_SHIPPING_OVER ? 0 : SHIPPING_FLAT;
-    const tax = 0;
-    return {
-      itemsAmount,
-      discount,
-      shipping,
-      tax,
-      total: Math.max(0, itemsAmount - discount + shipping + tax),
-    };
-  }, [items, coupon]);
+  // Every figure comes from the server's cart summary: what is shown is what is charged.
+  const totals = cart?.summary ?? EMPTY_CART.summary;
+
+  useEffect(() => {
+    const code = cart?.summary.couponCode;
+    setCoupon(code ? { code, percent: cart?.summary.couponPercent ?? 0 } : null);
+  }, [cart?.summary.couponCode, cart?.summary.couponPercent]);
 
   const itemCount = items.reduce((sum, item) => sum + item.quantity, 0);
 
@@ -275,21 +253,6 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
 
   const setField = (key: keyof typeof address, value: string) =>
     setAddress((prev) => ({ ...prev, [key]: value }));
-
-  const paymentError = (): string | null => {
-    if (method === "upi" && !/^[a-zA-Z0-9._-]{2,}@[a-zA-Z]{2,}$/.test(upiId.trim())) {
-      return "Enter a valid UPI ID, for example name@okhdfcbank.";
-    }
-    if (method === "card") {
-      if (!luhnValid(card.number)) return "Enter a valid card number.";
-      if (card.name.trim().length < 3) return "Enter the name printed on the card.";
-      if (!expiryValid(card.expiry)) return "Enter a valid expiry date (MM/YY).";
-      if (!/^\d{3,4}$/.test(card.cvv.trim())) return "Enter the 3-digit CVV.";
-    }
-    if (method === "netbanking" && !bank) return "Select your bank.";
-    if (method === "wallet" && !wallet) return "Select your wallet.";
-    return null;
-  };
 
   const goToAddress = () => {
     setStep("address");
@@ -321,9 +284,11 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
     try {
       const result = await applyCartCoupon(token, code);
       if (result.success) {
-        const percent = result.discountPercent ?? 10;
-        setCoupon({ code: result.code ?? code, percent });
-        setCouponMessage({ kind: "ok", text: `${result.code ?? code} applied — ${percent}% off.` });
+        setCart(await fetchCart(token));
+        setCouponMessage({
+          kind: "ok",
+          text: `${result.code ?? code} applied${result.discountPercent ? ` — ${result.discountPercent}% off` : ""}.`,
+        });
         setCouponInput("");
       } else {
         setCoupon(null);
@@ -337,10 +302,16 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
     }
   };
 
-  const removeCoupon = () => {
-    setCoupon(null);
+  const removeCoupon = async () => {
     setCouponInput("");
     setCouponMessage(null);
+    if (!token) return;
+    try {
+      await removeCartCoupon(token);
+      setCart(await fetchCart(token));
+    } catch (err) {
+      setCouponMessage({ kind: "error", text: (err as Error).message || "Could not remove the coupon." });
+    }
   };
 
   const handlePay = async () => {
@@ -353,9 +324,8 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
       setError("Complete the delivery address before paying.");
       return;
     }
-    const paymentIssue = paymentError();
-    if (paymentIssue) {
-      setError(paymentIssue);
+    if (!canTakePayment) {
+      setError(paymentStatus?.message ?? "Online payment is not available right now.");
       return;
     }
 
@@ -398,39 +368,41 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
         setPendingOrder(order);
       }
 
-      const intent = await createPaymentIntent(token, {
-        amount: Math.round(order.totalAmount * 100),
-        receipt: order.orderNumber,
-        customerEmail: address.email.trim(),
-        customerPhone: phoneDigits,
-        paymentMethod: methodConfig.apiValue,
-      });
-
-      await confirmOrderPayment(token, order.id, {
-        providerPaymentId: intent.providerPaymentId ?? `pi_demo_${Date.now()}`,
-        provider: intent.provider,
-      });
-
-      // Paid: the cart lines now live on the order.
-      try {
-        const cleared = await clearCart(token);
-        setCart(cleared);
-      } catch {
-        setCart(EMPTY_CART);
+      const session = await startPaymentCheckout(token, order.id);
+      let paid: ApiOrder;
+      let reference: string;
+      if (session.mode === "test") {
+        paid = await verifyPaymentCheckout(token, { orderId: order.id, testPayment: true });
+        reference = (paid as ApiOrder & { providerPaymentId?: string }).providerPaymentId ?? "test";
+      } else {
+        if (!session.keyId || !session.providerOrderId) {
+          throw new Error("The payment gateway did not return a payment session. You have not been charged.");
+        }
+        const result = await openRazorpayCheckout({
+          keyId: session.keyId,
+          providerOrderId: session.providerOrderId,
+          amount: session.amount,
+          currency: session.currency,
+          orderNumber: session.orderNumber,
+          prefill: {
+            name: `${address.firstName} ${address.lastName}`.trim(),
+            email: address.email.trim(),
+            contact: phoneDigits,
+            method: RAZORPAY_METHOD[method],
+          },
+        });
+        paid = await verifyPaymentCheckout(token, { orderId: order.id, ...result });
+        reference = result.razorpay_payment_id;
       }
 
+      // Paid: the server already moved the cart lines onto the order.
+      setCart(EMPTY_CART);
       setPendingOrder(null);
       setReceipt({
-        order,
-        intent,
-        methodLabel:
-          method === "upi"
-            ? `UPI · ${upiId.trim()}`
-            : method === "card"
-              ? `Card ending ${card.number.replace(/\D/g, "").slice(-4)}`
-              : method === "netbanking"
-                ? `Net banking · ${bank}`
-                : `Wallet · ${wallet}`,
+        order: { ...order, ...paid },
+        mode: session.mode === "test" ? "TEST" : "LIVE",
+        reference,
+        methodLabel: methodConfig.label,
         paidAt: new Date().toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" }),
       });
     } catch (err) {
@@ -451,10 +423,13 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
                 <Check size={26} />
               </div>
               <div className="min-w-0">
-                <h1 className="text-2xl font-bold text-navy">Payment successful</h1>
+                <h1 className="text-2xl font-bold text-navy">
+                  {receipt.mode === "TEST" ? "Test order recorded" : "Payment successful"}
+                </h1>
                 <p className="mt-1 text-sm text-steel">
-                  Thanks {receipt.order.shippingAddress.firstName || "there"}! Your order is confirmed and
-                  moves to design validation next.
+                  {receipt.mode === "TEST"
+                    ? "This server is in local test mode. No money was charged and this is not a real purchase."
+                    : `Thanks ${receipt.order.shippingAddress.firstName || "there"}! Your payment was verified and your order moves to design validation next.`}
                 </p>
               </div>
             </div>
@@ -462,10 +437,10 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
             <dl className="mt-6 grid gap-3 rounded-xl border border-grey/50 bg-grey/5 p-4 text-sm sm:grid-cols-2">
               {[
                 ["Order number", receipt.order.orderNumber],
-                ["Amount paid", formatPrice(receipt.order.totalAmount)],
+                [receipt.mode === "TEST" ? "Order total" : "Amount paid", formatPrice(receipt.order.totalAmount)],
                 ["Payment method", receipt.methodLabel],
-                ["Gateway", receipt.intent.provider === "razorpay" ? "Razorpay" : "Cashfree"],
-                ["Reference", receipt.intent.providerPaymentId ?? "—"],
+                ["Gateway", receipt.mode === "TEST" ? "Test mode — not charged" : "Razorpay (verified)"],
+                ["Reference", receipt.reference],
                 ["Paid on", receipt.paidAt],
               ].map(([label, value]) => (
                 <div key={label} className="flex flex-col gap-0.5">
@@ -826,101 +801,25 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
                   })}
                 </div>
 
-                <div className="mt-4 rounded-xl border border-grey/50 bg-grey/5 p-4">
-                  {method === "upi" && (
-                    <div className="grid gap-3">
-                      <Input
-                        label="UPI ID"
-                        value={upiId}
-                        onChange={(event) => setUpiId(event.target.value.trim())}
-                        placeholder="yourname@okhdfcbank"
-                        leftIcon={<QrCode size={15} />}
-                        hint="You approve a collect request in your UPI app."
-                        autoComplete="off"
-                      />
-                      <p className="text-xs text-steel">
-                        Supported: GPay, PhonePe, Paytm, BHIM and any UPI-enabled bank app.
-                      </p>
-                    </div>
-                  )}
-
-                  {method === "card" && (
-                    <div className="grid gap-3 sm:grid-cols-2">
-                      <div className="sm:col-span-2">
-                        <Input
-                          label="Card number"
-                          value={card.number}
-                          onChange={(event) =>
-                            setCard((prev) => ({
-                              ...prev,
-                              number: event.target.value
-                                .replace(/\D/g, "")
-                                .slice(0, 16)
-                                .replace(/(.{4})/g, "$1 ")
-                                .trim(),
-                            }))
-                          }
-                          placeholder="1234 5678 9012 3456"
-                          leftIcon={<CreditCard size={15} />}
-                          inputMode="numeric"
-                          autoComplete="cc-number"
-                        />
-                      </div>
-                      <div className="sm:col-span-2">
-                        <Input
-                          label="Name on card"
-                          value={card.name}
-                          onChange={(event) => setCard((prev) => ({ ...prev, name: event.target.value }))}
-                          autoComplete="cc-name"
-                        />
-                      </div>
-                      <Input
-                        label="Expiry (MM/YY)"
-                        value={card.expiry}
-                        onChange={(event) => {
-                          const digits = event.target.value.replace(/\D/g, "").slice(0, 4);
-                          const next = digits.length > 2 ? `${digits.slice(0, 2)}/${digits.slice(2)}` : digits;
-                          setCard((prev) => ({ ...prev, expiry: next }));
-                        }}
-                        placeholder="09/28"
-                        inputMode="numeric"
-                        autoComplete="cc-exp"
-                      />
-                      <Input
-                        label="CVV"
-                        type="password"
-                        value={card.cvv}
-                        onChange={(event) =>
-                          setCard((prev) => ({ ...prev, cvv: event.target.value.replace(/\D/g, "").slice(0, 4) }))
-                        }
-                        placeholder="123"
-                        inputMode="numeric"
-                        autoComplete="cc-csc"
-                      />
-                      <p className="text-xs text-steel sm:col-span-2">
-                        Card details are validated in your browser and never stored on our servers.
-                      </p>
-                    </div>
-                  )}
-
-                  {method === "netbanking" && (
-                    <Select
-                      label="Choose your bank"
-                      value={bank}
-                      onChange={(event) => setBank(event.target.value)}
-                      options={BANKS.map((name) => ({ value: name, label: name }))}
-                    />
-                  )}
-
-                  {method === "wallet" && (
-                    <Select
-                      label="Choose your wallet"
-                      value={wallet}
-                      onChange={(event) => setWallet(event.target.value)}
-                      options={WALLETS.map((name) => ({ value: name, label: name }))}
-                    />
-                  )}
+                <div className="mt-4 rounded-xl border border-grey/50 bg-grey/5 p-4 text-sm text-steel">
+                  You will enter your {methodConfig.label === "Card" ? "card" : methodConfig.label} details in
+                  Razorpay&apos;s secure payment window. Spized never sees or stores card, UPI or bank details.
                 </div>
+
+                {paymentStatus?.mode === "test" && (
+                  <Alert variant="warning" className="mt-4" title="Local test mode">
+                    Payments on this server are simulated. No money will be charged and the order is
+                    marked as a test.
+                  </Alert>
+                )}
+                {(paymentStatus?.mode === "unavailable" || paymentStatusError) && (
+                  <Alert variant="warning" className="mt-4" title="Online payment is not available">
+                    {paymentStatus?.message ??
+                      "We could not reach the payment service."}{" "}
+                    Your cart is safe. Please <Link href="/contact" className="underline">contact us</Link> to
+                    complete this order.
+                  </Alert>
+                )}
 
                 {/* Review block keeps the final check on the same screen as the pay button. */}
                 <div className="mt-5 grid gap-4 rounded-xl border border-grey/50 p-4 text-sm sm:grid-cols-2">
@@ -951,9 +850,6 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
                     <p className="mt-3 text-xs font-semibold uppercase tracking-wide text-steel">Paying with</p>
                     <p className="mt-1 text-charcoal">
                       {methodConfig.label}
-                      {method === "upi" && upiId ? ` · ${upiId}` : ""}
-                      {method === "netbanking" ? ` · ${bank}` : ""}
-                      {method === "wallet" ? ` · ${wallet}` : ""}
                     </p>
                   </div>
                 </div>
@@ -977,11 +873,16 @@ export function CheckoutPage({ initialStep = "address" }: { initialStep?: Step }
                     variant="primary"
                     size="lg"
                     isLoading={processing}
+                    disabled={!canTakePayment || processing}
                     leftIcon={<Lock size={16} />}
                     onClick={handlePay}
                     className="w-full sm:w-auto"
                   >
-                    {processing ? "Processing payment…" : `Pay ${formatPrice(totals.total)}`}
+                    {processing
+                      ? "Processing payment…"
+                      : paymentStatus?.mode === "test"
+                        ? `Place test order · ${formatPrice(totals.total)}`
+                        : `Pay ${formatPrice(totals.total)}`}
                   </Button>
                 </div>
                 <p className="mt-3 flex items-center justify-center gap-1 text-center text-xs text-steel">

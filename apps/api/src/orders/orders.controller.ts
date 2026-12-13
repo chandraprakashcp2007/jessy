@@ -17,10 +17,16 @@ import {
 } from "@nestjs/swagger";
 import { OrdersService } from "./orders.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
+import { Roles } from "../ai/roles.decorator";
+import { RolesGuard } from "../ai/roles.guard";
+
+/** Staff who run fulfilment. Customers can never move their own order through these states. */
+const FULFILMENT_STAFF = ["SUPER_ADMIN", "PRODUCTION_MANAGER", "QUALITY_CONTROL", "INVENTORY_MANAGER", "SALES_MANAGER"];
+const isStaff = (req: ExpressRequest) => FULFILMENT_STAFF.includes((req.user as { role?: string } | undefined)?.role ?? "");
 
 @ApiTags("orders")
 @ApiBearerAuth()
-@UseGuards(JwtAuthGuard)
+@UseGuards(JwtAuthGuard, RolesGuard)
 @Controller("orders")
 export class OrdersController {
   constructor(private readonly orders: OrdersService) {}
@@ -95,6 +101,7 @@ export class OrdersController {
   }
 
   @Post(":id/status")
+  @Roles(...FULFILMENT_STAFF)
   @ApiOperation({
     summary:
       "Update order status (staff only in production: PRODUCTION_MANAGER, QUALITY_CONTROL, etc.)",
@@ -108,9 +115,10 @@ export class OrdersController {
   }
 
   @Post(":id/payment/confirm")
+  @Roles("SUPER_ADMIN", "SALES_MANAGER")
   @ApiOperation({
     summary:
-      "Confirm payment for an order (used by webhook in production)",
+      "Staff reconciliation of a payment received outside checkout. Customer payments go through /payments/checkout/verify.",
   })
   async confirmPayment(
     @Param("id") id: string,
@@ -125,6 +133,7 @@ export class OrdersController {
   }
 
   @Post(":id/quality-check")
+  @Roles("SUPER_ADMIN", "QUALITY_CONTROL", "PRODUCTION_MANAGER")
   @ApiOperation({
     summary:
       "Record a quality check result for an order (staff only in production)",
@@ -147,6 +156,10 @@ export class OrdersController {
     @Req() req: ExpressRequest,
     @Body() body: { deliveryDate: string; timeSlot?: string }
   ) {
+    const order = await this.orders.findOne(id);
+    if (!order || (order.userId !== (req.user as any).id && !isStaff(req))) {
+      return { success: false, message: "Order not found." };
+    }
     return this.orders.setScheduledDelivery(id, body);
   }
 
@@ -159,6 +172,10 @@ export class OrdersController {
     @Param("id") id: string,
     @Req() req: ExpressRequest
   ) {
+    const order = await this.orders.findOne(id);
+    if (!order || (order.userId !== (req.user as any).id && !isStaff(req))) {
+      return { success: false, message: "Order not found." };
+    }
     return this.orders.getInventoryStatus(id);
   }
 }

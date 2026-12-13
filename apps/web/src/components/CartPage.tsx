@@ -184,11 +184,12 @@ export function CartPage() {
 
   const updateQuantity = async (item: ApiCartItem, delta: number) => {
     if (!token) return;
-    const next = Math.max(1, item.quantity + delta);
+    const next = item.quantity + delta;
     setActionLoading(true);
     setCouponApplied(false);
     try {
-      const updated = delta >= 0
+      // Minus reduces the quantity; only going below one removes the line.
+      const updated = next >= 1
         ? await updateCartItem(token, item.id, next)
         : await removeCartItem(token, item.id);
       refreshCart(updated);
@@ -224,21 +225,8 @@ export function CartPage() {
       if (result.success) {
         setCouponCode(result.code ?? coupon.trim().toUpperCase());
         setCouponApplied(true);
-        // Recalculate display totals with the discount the backend may return.
-        const discountPercent = result.discountPercent ?? 10;
-        const discount = Math.round(summary.itemsAmount * (discountPercent / 100));
-        setCart((prev) =>
-          prev
-            ? {
-                ...prev,
-                summary: {
-                  ...prev.summary,
-                  discount,
-                  total: prev.summary.itemsAmount - discount + prev.summary.shipping + prev.summary.tax,
-                },
-              }
-            : null
-        );
+        // The server applied the coupon; show its totals rather than computing our own.
+        setCart(await fetchCart(token));
       } else {
         setCouponError(result.message ?? "Invalid or expired coupon code.");
         setCouponApplied(false);
@@ -519,7 +507,7 @@ export function CartPage() {
                       ) : (
                         <>
                           <Check size={12} />
-                          Coupon applied. {couponCode && "10% off."}
+                          Coupon applied{summary.couponPercent ? ` — ${summary.couponPercent}% off` : ""}.
                         </>
                       )}
                     </p>

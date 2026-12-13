@@ -1,4 +1,5 @@
 import { Injectable, BadRequestException } from "@nestjs/common";
+import { CartService } from "../cart/cart.service";
 
 // In production, Orders use the Order/OrderItem/Payment/Invoice models with DB transactions.
 // This stub provides a realistic order placement flow for the demo checkout.
@@ -103,6 +104,12 @@ export interface OrderResult {
   scheduledDeliveryTimeSlot?: string;
   // Payment
   paymentIntent?: string;
+  /** Razorpay order id this order is paid against. */
+  providerOrderId?: string;
+  providerPaymentId?: string;
+  /** LIVE = verified gateway payment, TEST = local simulation, MANUAL = staff reconciled. */
+  paymentMode?: "LIVE" | "TEST" | "MANUAL";
+  paidAt?: string;
   createdAt: string;
   // Internal (not returned to the frontend)
   userId?: string;
@@ -128,7 +135,7 @@ const DEMO_SHIPPING_ADDRESS = {
 export class OrdersService {
   private orders = new Map<string, any>();
 
-  constructor() {
+  constructor(private readonly cart: CartService) {
     this.seedDemoOrders();
   }
 
@@ -323,15 +330,33 @@ export class OrdersService {
     userId: string,
     input: CreateOrderInput
   ): Promise<OrderResult> {
-    if (!input.items || input.items.length === 0) {
+    // Prices come from the server-side cart, which reprices every line from the
+    // catalogue. Prices sent by the browser are never trusted.
+    const cart = await this.cart.getCart(userId);
+    const serverItems = cart.data;
+    if (serverItems.length === 0) {
       throw new BadRequestException("Cart is empty.");
     }
+    input = {
+      ...input,
+      items: serverItems.map((line) => ({
+        productId: line.productId,
+        name: line.name,
+        colour: line.colour,
+        size: line.size,
+        quantity: line.quantity,
+        unitPrice: line.unitPrice,
+        designData: line.designData,
+        designId: line.designId,
+      })),
+    };
 
     const itemsAmount = input.items.reduce(
       (s, i) => s + i.unitPrice * i.quantity,
       0
     );
-    const discountAmount = 0;
+    // Discount comes from the coupon the server applied to this cart.
+    const discountAmount = cart.summary.discount;
     const shippingAmount =
       itemsAmount > 1999 ? 0 : 99;
     const taxAmount = 0; // GST configured in env before production
@@ -397,7 +422,6 @@ export class OrdersService {
       qualityStatus: "NOT_YET_CHECKED",
       schedulingState: "NOT_SCHEDULED",
       createdAt: new Date().toISOString(),
-      paymentIntent: `pi_demo_${Date.now()}`,
     };
 
     this.orders.set(id, order);
@@ -504,22 +528,45 @@ export class OrdersService {
     };
   }
 
-  // Placeholder for payment confirmation + webhook verification.
-  async confirmPayment(
+  async attachProviderOrder(orderId: string, providerOrderId: string) {
+    const order = this.orders.get(orderId);
+    if (order) order.providerOrderId = providerOrderId;
+  }
+
+  /**
+   * Marks an order paid. Callers must already have verified the payment: a Razorpay
+   * checkout signature, a signed webhook, or a staff member reconciling a transfer.
+   */
+  async markPaid(
     orderId: string,
-    providerPaymentId: string,
-    provider: "razorpay" | "cashfree"
+    payment: { provider: "razorpay" | "cashfree"; providerPaymentId: string; mode: "LIVE" | "TEST" | "MANUAL" }
   ) {
     const order = this.orders.get(orderId);
     if (!order) return null;
-    order.paymentStatus = "CAPTURED";
-    order.status = "PAID";
-    this.orders.set(orderId, order);
-    return {
-      success: true,
-      data: order,
-      message:
-        "Payment captured (demo). In production, verify webhook signature.",
-    };
+    if (order.paymentStatus !== "CAPTURED") {
+      order.paymentStatus = "CAPTURED";
+      order.status = "PAID";
+      order.providerPaymentId = payment.providerPaymentId;
+      order.paymentProvider = payment.provider;
+      order.paymentMode = payment.mode;
+      order.paidAt = new Date().toISOString();
+      // The lines now live on the order.
+      if (order.userId) await this.cart.clearCart(order.userId);
+    }
+    return order;
+  }
+
+  async markPaidByProviderOrder(providerOrderId: string, providerPaymentId: string) {
+    const order = Array.from(this.orders.values()).find((o) => o.providerOrderId === providerOrderId);
+    if (!order) return null;
+    return this.markPaid(order.id, { provider: "razorpay", providerPaymentId, mode: "LIVE" });
+  }
+
+  /** Staff reconciliation for payments received outside checkout (bank transfer, PO). */
+  async confirmPayment(orderId: string, providerPaymentId: string, provider: "razorpay" | "cashfree") {
+    if (!providerPaymentId) throw new BadRequestException("A payment reference is required.");
+    const order = await this.markPaid(orderId, { provider, providerPaymentId, mode: "MANUAL" });
+    if (!order) return { success: false, message: "Order not found." };
+    return { success: true, data: order, message: "Payment reconciled by staff." };
   }
 }
