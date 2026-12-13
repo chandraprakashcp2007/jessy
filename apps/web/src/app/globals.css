@@ -1,0 +1,458 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  :root {
+    --color-navy: #101B2D;
+    --color-lime: #C8F000;
+    --color-white: #FFFFFF;
+    --color-light-grey: #F4F5F7;
+    --color-charcoal: #242B35;
+  }
+
+  html {
+    scroll-behavior: smooth;
+  }
+
+  body {
+    font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    background-color: var(--color-white);
+    color: var(--color-charcoal);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    font-feature-settings: "ss01" 1, "cv01" 1;
+  }
+
+  h1, h2, h3, h4 {
+    text-wrap: balance;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html { scroll-behavior: auto; }
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+    }
+  }
+
+  ::selection {
+    background-color: var(--color-lime);
+    color: var(--color-navy);
+  }
+
+  /* Focus visibility */
+  :focus-visible {
+    outline: 2px solid var(--color-lime);
+    outline-offset: 2px;
+  }
+}
+
+@layer components {
+  .btn-primary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-lime text-navy transition-all duration-200;
+  }
+  .btn-primary:hover {
+    @apply shadow-lg shadow-lime/30;
+    @apply brightness-110;
+  }
+  .btn-primary:active {
+    @apply scale-[0.98];
+  }
+
+  .btn-secondary {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl border-2 border-navy text-navy bg-white transition-all duration-200;
+  }
+  .btn-secondary:hover {
+    @apply bg-navy text-lime;
+  }
+  .btn-secondary:active {
+    @apply scale-[0.98];
+  }
+
+  .btn-ghost {
+    @apply inline-flex items-center justify-center gap-2 px-4 py-2 text-sm font-medium rounded-xl text-charcoal hover:bg-grey transition-all duration-200;
+  }
+
+  .btn-navy {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-navy text-white transition-all duration-200;
+  }
+  .btn-navy:hover {
+    @apply bg-navy/90;
+    @apply shadow-lg shadow-navy/30;
+  }
+
+  .btn-danger {
+    @apply inline-flex items-center justify-center gap-2 px-5 py-2.5 text-sm font-semibold rounded-xl bg-red-600 text-white transition-all duration-200;
+  }
+  .btn-danger:hover {
+    @apply bg-red-700;
+  }
+
+  .card {
+    @apply rounded-2xl border border-grey/60 bg-white shadow-sm;
+  }
+  .card-hover {
+    @apply transition-all duration-200 hover:shadow-md hover:-translate-y-0.5;
+  }
+
+  .input-field {
+    @apply w-full rounded-xl border border-grey/70 bg-white px-4 py-2.5 text-sm text-charcoal placeholder:text-steel;
+    @apply transition-all duration-200;
+  }
+  .input-field:focus {
+    @apply outline-none ring-2 ring-lime/60 ring-offset-2 border-navy;
+  }
+
+  .badge {
+    @apply inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-semibold;
+  }
+  .badge-lime {
+    @apply bg-lime text-navy;
+  }
+  .badge-navy {
+    @apply bg-navy text-white;
+  }
+  .badge-grey {
+    @apply bg-grey text-charcoal;
+  }
+  .badge-outline {
+    @apply border border-navy/20 text-navy bg-transparent;
+  }
+
+  .section-title {
+    @apply text-3xl font-bold tracking-tight text-navy;
+  }
+  .section-subtitle {
+    @apply text-lg text-steel/80 mt-1 max-w-2xl;
+  }
+
+  .nav-link {
+    @apply text-sm font-medium text-charcoal transition-colors duration-200;
+  }
+  .nav-link:hover {
+    @apply text-navy;
+  }
+  .nav-link-active {
+    @apply text-navy;
+  }
+
+  .footer-link {
+    @apply text-sm text-steel/70 transition-colors duration-200;
+  }
+  .footer-link:hover {
+    @apply text-navy;
+  }
+
+  .price {
+    @apply text-xl font-bold text-navy;
+  }
+  .price-original {
+    @apply text-sm text-steel line-through;
+  }
+  .price-discount {
+    @apply text-sm font-semibold text-green-600 bg-green-50 px-2 py-0.5 rounded-full;
+  }
+}
+
+@layer components {
+  /* ---- Premium shell: display type, editorial sections, dark surfaces ---- */
+  .font-display {
+    font-family: "Archivo", "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    font-variation-settings: "wdth" 100, "wght" 800;
+  }
+
+  .display-xl {
+    font-family: "Archivo", "Inter", system-ui, sans-serif;
+    font-weight: 800;
+    font-size: clamp(3.25rem, 10.5vw, 9.5rem);
+    line-height: 0.86;
+    letter-spacing: -0.055em;
+    text-transform: uppercase;
+  }
+
+  .display-lg {
+    font-family: "Archivo", "Inter", system-ui, sans-serif;
+    font-weight: 800;
+    font-size: clamp(2.25rem, 5vw, 4.25rem);
+    line-height: 0.92;
+    letter-spacing: -0.04em;
+    text-transform: uppercase;
+  }
+
+  .display-md {
+    font-family: "Archivo", "Inter", system-ui, sans-serif;
+    font-weight: 700;
+    font-size: clamp(1.5rem, 2.4vw, 2.25rem);
+    line-height: 1.02;
+    letter-spacing: -0.03em;
+  }
+
+  .eyebrow {
+    font-size: 0.6875rem;
+    font-weight: 600;
+    letter-spacing: 0.24em;
+    text-transform: uppercase;
+  }
+
+  .shell {
+    @apply mx-auto w-full max-w-[1400px] px-5 sm:px-8 lg:px-12;
+  }
+
+  .surface-dark {
+    background-color: #07080b;
+    color: #ffffff;
+  }
+
+  .hairline {
+    border-color: rgba(255, 255, 255, 0.09);
+  }
+
+  .glass-dark {
+    background-color: rgba(9, 10, 14, 0.72);
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+
+  .grain {
+    position: relative;
+  }
+  .grain::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    opacity: 0.055;
+    background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='3'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E");
+    mix-blend-mode: overlay;
+  }
+
+  .btn-volt {
+    @apply inline-flex items-center justify-center gap-2 rounded-full bg-volt px-7 py-3.5 text-[13px] font-bold uppercase tracking-[0.14em] text-ink transition-all duration-300;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.4) inset, 0 18px 45px -22px rgba(204, 255, 0, 0.75);
+  }
+  .btn-volt:hover {
+    @apply -translate-y-0.5 brightness-105;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.5) inset, 0 26px 60px -24px rgba(204, 255, 0, 0.9);
+  }
+  .btn-volt:active {
+    @apply translate-y-0 scale-[0.99];
+  }
+
+  .btn-outline-light {
+    @apply inline-flex items-center justify-center gap-2 rounded-full border border-white/25 px-7 py-3.5 text-[13px] font-bold uppercase tracking-[0.14em] text-white transition-all duration-300;
+  }
+  .btn-outline-light:hover {
+    @apply border-white/70 bg-white/[0.06];
+  }
+
+  .link-underline {
+    @apply relative inline-flex items-center gap-1.5 text-[13px] font-semibold text-white transition-colors;
+  }
+  .link-underline::after {
+    content: "";
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: -3px;
+    height: 1px;
+    background: #ccff00;
+    transform: scaleX(0);
+    transform-origin: left;
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .link-underline:hover::after {
+    transform: scaleX(1);
+  }
+
+  .editorial-card {
+    @apply relative overflow-hidden rounded-2xl bg-ink-600;
+    box-shadow: 0 40px 90px -60px rgba(0, 0, 0, 0.9);
+  }
+  .editorial-card img {
+    transition: transform 1.1s cubic-bezier(0.22, 1, 0.36, 1), filter 0.6s ease;
+  }
+  .editorial-card:hover img {
+    transform: scale(1.06);
+    filter: saturate(1.08) contrast(1.03);
+  }
+
+  .stat-number {
+    font-family: "Archivo", "Inter", system-ui, sans-serif;
+    font-weight: 800;
+    letter-spacing: -0.04em;
+    font-size: clamp(1.75rem, 3vw, 2.5rem);
+    line-height: 1;
+  }
+
+  .field-dark {
+    @apply w-full rounded-xl border border-white/12 bg-white/[0.04] px-4 py-3 text-sm text-white outline-none transition;
+  }
+  .field-dark::placeholder {
+    color: rgba(255, 255, 255, 0.4);
+  }
+  .field-dark:focus {
+    border-color: rgba(204, 255, 0, 0.6);
+    box-shadow: 0 0 0 3px rgba(204, 255, 0, 0.12);
+  }
+
+  .studio-panel {
+    background: rgba(12, 14, 18, 0.9);
+    border: 1px solid rgba(255, 255, 255, 0.08);
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 30px 60px -40px rgba(0, 0, 0, 0.9);
+  }
+}
+
+@layer utilities {
+  .text-balance {
+    text-wrap: balance;
+  }
+
+  .text-stroke-white {
+    -webkit-text-stroke: 1.5px rgba(255, 255, 255, 0.55);
+    color: transparent;
+  }
+
+  .text-stroke-lime {
+    -webkit-text-stroke: 1.5px #ccff00;
+    color: transparent;
+  }
+
+  .no-scrollbar::-webkit-scrollbar {
+    display: none;
+  }
+  .no-scrollbar {
+    -ms-overflow-style: none;
+    scrollbar-width: none;
+  }
+
+  .reveal {
+    opacity: 0;
+    transform: translateY(26px);
+    transition: opacity 0.9s cubic-bezier(0.22, 1, 0.36, 1), transform 0.9s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity, transform;
+  }
+  .reveal[data-visible="true"] {
+    opacity: 1;
+    transform: translateY(0);
+  }
+
+  .marquee-mask {
+    mask-image: linear-gradient(90deg, transparent, black 8%, black 92%, transparent);
+    -webkit-mask-image: linear-gradient(90deg, transparent, black 8%, black 92%, transparent);
+  }
+
+  .radial-volt {
+    background: radial-gradient(60% 60% at 70% 30%, rgba(204, 255, 0, 0.16) 0%, rgba(204, 255, 0, 0) 70%);
+  }
+
+  .grid-lines {
+    background-image: linear-gradient(to right, rgba(255, 255, 255, 0.05) 1px, transparent 1px),
+      linear-gradient(to bottom, rgba(255, 255, 255, 0.04) 1px, transparent 1px);
+    background-size: 80px 80px;
+  }
+
+  .shimmer-bg {
+    background: linear-gradient(100deg, rgba(255,255,255,0.03) 20%, rgba(255,255,255,0.12) 45%, rgba(255,255,255,0.03) 70%);
+    background-size: 200% 100%;
+  }
+}
+
+/* ------------------------------------------------------------------------
+   Dark presentation layer.
+   The commerce and content screens were built on a light palette. These
+   unlayered rules (which win over Tailwind utilities) re-map that palette to
+   the premium ink surfaces. They change colour and type presentation only:
+   no markup, state, request or handler changes.
+   ------------------------------------------------------------------------ */
+.site-dark {
+  background-color: #07080b;
+  color: #d7dbe3;
+}
+
+/* Surfaces */
+.site-dark .bg-white { background-color: #0d1015; }
+.site-dark main.bg-white,
+.site-dark .bg-light-grey { background-color: #07080b; }
+.site-dark .bg-grey { background-color: rgba(255, 255, 255, 0.04); }
+.site-dark [class*="bg-grey/"]:not([class*="hover:bg-grey/"]):not([class*="group-hover:bg-grey/"]) {
+  background-color: rgba(255, 255, 255, 0.05);
+}
+.site-dark .bg-navy { background-color: #12151c; }
+.site-dark [class*="bg-navy/"]:not([class*="hover:bg-navy/"]):not([class*="group-hover:bg-navy/"]):not([class*="focus:bg-navy/"]) {
+  background-color: rgba(255, 255, 255, 0.06);
+}
+
+/* Text */
+.site-dark .text-navy { color: #f6f7fa; }
+.site-dark .text-charcoal { color: #d7dbe3; }
+.site-dark .text-steel { color: #9aa3b2; }
+.site-dark [class*="text-navy/"] { color: rgba(246, 247, 250, 0.55); }
+.site-dark [class*="text-steel/"] { color: rgba(154, 163, 178, 0.7); }
+.site-dark [class*="text-charcoal/"] { color: rgba(215, 219, 227, 0.75); }
+
+/* Borders + dividers */
+.site-dark .border-grey,
+.site-dark [class*="border-grey/"]:not([class*="hover:border-grey/"]) { border-color: rgba(255, 255, 255, 0.1); }
+.site-dark [class*="border-navy/"]:not([class*="hover:border-navy/"]) { border-color: rgba(255, 255, 255, 0.16); }
+.site-dark .border-navy { border-color: rgba(204, 255, 0, 0.5); }
+.site-dark [class*="divide-"] { border-color: rgba(255, 255, 255, 0.1); }
+
+/* Solid accent surfaces keep ink text so the lime stays legible.
+   Translucent lime/volt tints stay transparent and keep their own text colour. */
+.site-dark .bg-lime,
+.site-dark .bg-volt { color: #07080b; }
+.site-dark .bg-lime .text-navy,
+.site-dark .bg-lime.text-navy,
+.site-dark .bg-volt .text-navy,
+.site-dark .bg-volt.text-navy,
+.site-dark .bg-lime .text-charcoal,
+.site-dark .bg-lime .text-white,
+.site-dark .bg-volt .text-white,
+.site-dark .btn-primary.text-navy,
+.site-dark .btn-primary .text-navy { color: #07080b; }
+.site-dark .bg-lime .text-steel,
+.site-dark .bg-volt .text-steel { color: rgba(7, 8, 11, 0.7); }
+
+/* Forms: every control sits on an ink surface with light text. */
+.site-dark input:not([type="checkbox"]):not([type="radio"]):not([type="color"]):not([type="range"]),
+.site-dark select,
+.site-dark textarea {
+  background-color: #10131a;
+  color: #f2f4f8;
+  border-color: rgba(255, 255, 255, 0.12);
+}
+.site-dark input::placeholder,
+.site-dark textarea::placeholder { color: rgba(255, 255, 255, 0.36); }
+.site-dark select option { background-color: #10131a; color: #f2f4f8; }
+.site-dark input[type="checkbox"] { accent-color: #ccff00; }
+
+/* Status colours tuned for dark surfaces. */
+.site-dark .bg-red-50 { background-color: rgba(239, 68, 68, 0.13); }
+.site-dark .bg-green-50 { background-color: rgba(34, 197, 94, 0.13); }
+.site-dark .bg-amber-50 { background-color: rgba(245, 158, 11, 0.13); }
+.site-dark .text-red-900 { color: #fca5a5; }
+.site-dark .text-red-700,
+.site-dark .text-red-600 { color: #f87171; }
+.site-dark .text-green-900 { color: #86efac; }
+.site-dark .text-green-700,
+.site-dark .text-green-600 { color: #4ade80; }
+.site-dark .text-amber-900 { color: #fcd34d; }
+
+/* Cards get a hairline and a deeper shadow instead of the light card shadow. */
+.site-dark .card,
+.site-dark .card-hover {
+  box-shadow: 0 24px 60px -48px rgba(0, 0, 0, 0.95);
+}
+
+/* Editorial display type for every page heading. */
+.site-dark main h1 {
+  font-family: "Archivo", "Inter", system-ui, sans-serif;
+  font-weight: 800;
+  letter-spacing: -0.035em;
+}
+.site-dark main h1.text-3xl {
+  font-size: clamp(2rem, 4vw, 3rem);
+  line-height: 1.02;
+}

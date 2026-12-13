@@ -1,0 +1,20 @@
+{
+  "name": "@spized/shared",
+  "version": "0.0.1",
+  "private": true,
+  "main": "./src/index.ts",
+  "scripts": {
+    "db:generate": "prisma generate --schema=../database/prisma/schema.prisma",
+    "db:migrate": "prisma migrate dev --schema=../database/prisma/schema.prisma",
+    "db:push": "prisma db push --schema=../database/prisma/schema.prisma",
+    "db:seed": "ts-node --project tsconfig.json ../database/seeds/seed.ts",
+    "db:studio": "prisma studio --schema=../database/prisma/schema.prisma",
+    "build": "tsc"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "prisma": "^5.14.0",
+    "ts-node": "^10.9.2",
+    "typescript": "^5.4.5"
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "name": "spized-india",
+  "private": true,
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "dev": "concurrently \"npm run dev:web\" \"npm run dev:api\"",
+    "dev:web": "npm run dev --workspace=apps/web",
+    "dev:api": "npm run dev --workspace=apps/api",
+    "db:generate": "npm run db:generate --workspace=packages/shared",
+    "db:migrate": "npm run db:migrate --workspace=packages/shared",
+    "db:seed": "npm run db:seed --workspace=packages/shared",
+    "db:studio": "npm run db:studio --workspace=packages/shared",
+    "build": "npm run build --workspaces --if-present"
+  },
+  "devDependencies": {
+    "concurrently": "^8.2.2"
+  },
+  "packageManager": "npm@10.9.0",
+  "engines": {
+    "node": ">=20"
+  }
+}

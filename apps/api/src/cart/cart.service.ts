@@ -1,0 +1,204 @@
+import { BadRequestException, Injectable, OnModuleInit } from "@nestjs/common";
+import { ProductsService } from "../products/products.service";
+import {
+  FALLBACK_BASE_PRICE,
+  priceCustomisation,
+  type PriceBreakdownLine,
+} from "./customisation-pricing";
+
+// Cart storage is in-memory because this workspace has no PostgreSQL instance.
+// The Prisma schema already models Cart/CartItem including designId + designData,
+// so this service is the only piece that needs swapping for real persistence.
+
+export interface CartItemInput {
+  productId: string;
+  variantId?: string;
+  productSlug?: string;
+  name: string;
+  colour?: string;
+  size?: string;
+  quantity: number;
+  /** Ignored for pricing — the server always reprices. Kept for API compatibility. */
+  unitPrice?: number;
+  designData?: Record<string, any>;
+  designId?: string;
+}
+
+export interface CartItem {
+  id: string;
+  productId: string;
+  name: string;
+  slug?: string;
+  variantId?: string;
+  /** Catalogue image for the selected product. Never shared between cart lines. */
+  imageUrl?: string;
+  colour?: string;
+  size?: string;
+  quantity: number;
+  unitPrice: number;
+  unitPriceBreakdown: PriceBreakdownLine[];
+  designData?: Record<string, any>;
+  designId?: string;
+}
+
+@Injectable()
+export class CartService implements OnModuleInit {
+  private carts = new Map<string, CartItem[]>();
+
+  constructor(private readonly products: ProductsService) {}
+
+  /**
+   * Starts the demo customer's cart with two lines so the cart and checkout screens
+   * are testable immediately after sign-in. In-memory, like the rest of the cart.
+   */
+  async onModuleInit() {
+    if (this.carts.size > 0) return;
+    const demo: CartItemInput[] = [
+      {
+        productId: "pro-cricket-jersey-navy",
+        productSlug: "pro-cricket-jersey-navy",
+        name: "Pro Cricket Jersey — Navy",
+        colour: "Navy",
+        size: "L",
+        quantity: 2,
+      },
+      {
+        productId: "kabaddi-competition-kit-blue",
+        productSlug: "kabaddi-competition-kit-blue",
+        name: "Kabaddi Competition Kit — Blue",
+        colour: "Blue",
+        size: "M",
+        quantity: 1,
+      },
+    ];
+
+    for (const item of demo) {
+      await this.addItem("usr_customer", item);
+    }
+  }
+
+  /** Resolves the catalogue price and the product image for a cart line. */
+  private async priceLine(input: CartItemInput): Promise<{ unitPrice: number; breakdown: PriceBreakdownLine[]; slug?: string; imageUrl?: string }> {
+    const lookup = input.productSlug || input.productId;
+    let basePrice = FALLBACK_BASE_PRICE;
+    let slug: string | undefined;
+    let imageUrl: string | undefined;
+
+    if (lookup) {
+      const found = await this.products.findOne(lookup);
+      if (found?.data) {
+        basePrice = found.data.basePrice;
+        slug = found.data.slug;
+        imageUrl = found.data.images.find((image) => image.isPrimary)?.url ?? found.data.images[0]?.url;
+      }
+    }
+
+    const priced = priceCustomisation(basePrice, input.designData as any);
+    return { ...priced, slug, imageUrl };
+  }
+
+  /** Adds the product image to lines saved before image support existed. */
+  private async withImages(items: CartItem[]): Promise<CartItem[]> {
+    return Promise.all(
+      items.map(async (item) => {
+        if (item.imageUrl) return item;
+        const { imageUrl } = await this.priceLine({ productId: item.productId, productSlug: item.slug, name: item.name, quantity: item.quantity });
+        return { ...item, imageUrl };
+      })
+    );
+  }
+
+  async getCart(userId: string) {
+    const items = await this.withImages(this.carts.get(userId) ?? []);
+    const itemsAmount = items.reduce((s, i) => s + i.unitPrice * i.quantity, 0);
+    const discount = 0;
+    const shipping = itemsAmount > 1999 || itemsAmount === 0 ? 0 : 99;
+    const tax = 0;
+    const total = itemsAmount - discount + shipping + tax;
+    return {
+      data: items.map((i) => ({ ...i, lineTotal: i.unitPrice * i.quantity })),
+      summary: { itemsAmount, discount, shipping, tax, total, currency: "INR", persistence: "memory" },
+    };
+  }
+
+  async addItem(userId: string, input: CartItemInput) {
+    if (!input?.productId) throw new BadRequestException("A productId is required.");
+    const quantity = Math.max(1, Math.min(10, Number(input.quantity) || 1));
+    const { unitPrice, breakdown, slug, imageUrl } = await this.priceLine({ ...input, quantity });
+
+    const items = this.carts.get(userId) ?? [];
+    const existing = items.find(
+      (i) =>
+        i.productId === input.productId &&
+        i.colour === input.colour &&
+        i.size === input.size &&
+        (i.designId ?? null) === (input.designId ?? null)
+    );
+
+    if (existing) {
+      existing.quantity = Math.min(10, existing.quantity + quantity);
+      existing.unitPrice = unitPrice;
+      existing.unitPriceBreakdown = breakdown;
+      existing.imageUrl = existing.imageUrl ?? imageUrl;
+      existing.variantId = existing.variantId ?? input.variantId;
+    } else {
+      items.push({
+        id: `ci_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+        productId: input.productId,
+        name: input.name,
+        slug,
+        variantId: input.variantId,
+        imageUrl,
+        colour: input.colour,
+        size: input.size,
+        quantity,
+        unitPrice,
+        unitPriceBreakdown: breakdown,
+        designData: input.designData,
+        designId: input.designId,
+      });
+    }
+    this.carts.set(userId, items);
+    return { success: true, data: await this.getCart(userId), message: "Price calculated by the server." };
+  }
+
+  async updateItem(userId: string, itemId: string, quantity: number) {
+    const items = this.carts.get(userId);
+    if (!items) throw new Error("Cart not found");
+    const item = items.find((i) => i.id === itemId);
+    if (!item) throw new Error("Cart item not found");
+    if (quantity < 1) {
+      items.splice(items.indexOf(item), 1);
+    } else {
+      item.quantity = Math.min(10, quantity);
+    }
+    this.carts.set(userId, items);
+    return { success: true, data: await this.getCart(userId) };
+  }
+
+  async removeItem(userId: string, itemId: string) {
+    const items = this.carts.get(userId);
+    if (!items) throw new Error("Cart not found");
+    const idx = items.findIndex((i) => i.id === itemId);
+    if (idx === -1) throw new Error("Cart item not found");
+    items.splice(idx, 1);
+    this.carts.set(userId, items);
+    return { success: true, data: await this.getCart(userId) };
+  }
+
+  async clearCart(userId: string) {
+    this.carts.delete(userId);
+    return {
+      success: true,
+      data: { data: [], summary: { itemsAmount: 0, discount: 0, shipping: 0, tax: 0, total: 0 } },
+    };
+  }
+
+  async applyCoupon(userId: string, code: string) {
+    const normalised = code.trim().toUpperCase();
+    if (normalised === "SAVE10") {
+      return { success: true, data: { code: normalised, discountPercent: 10 }, message: "Coupon applied." };
+    }
+    return { success: false, message: "Invalid or expired coupon code." };
+  }
+}
