@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { ReplayIntroButton } from "@/components/intro/ReplayIntroButton";
 import {
   ArrowRight,
   ArrowUpRight,
@@ -393,11 +394,12 @@ export function Homepage() {
 
             <div className="mt-9 flex animate-fade-up flex-wrap items-center gap-3 [animation-delay:240ms]">
               <Link href="/design-studio" className="btn-volt">
-                Start designing <ArrowRight size={16} />
+                Design your jersey <ArrowRight size={16} />
               </Link>
               <Link href="/shop" className="btn-outline-light">
                 Explore collection <ArrowUpRight size={16} />
               </Link>
+              <ReplayIntroButton className="ml-1" />
             </div>
 
             <div className="mt-12 flex animate-fade-up flex-wrap items-center gap-x-7 gap-y-3 text-[11px] font-medium uppercase tracking-[0.16em] text-white/40 [animation-delay:320ms]">
