@@ -1,3 +1,4 @@
+import { PersistentMap } from "../persistence/store";
 import { BadRequestException, Injectable } from "@nestjs/common";
 
 // IMPORTANT — PERSISTENCE
@@ -50,8 +51,8 @@ export interface StoredAsset {
   url: string;
 }
 
-const designs = new Map<string, Design>();
-const assets = new Map<string, StoredAsset>();
+const designs = new PersistentMap<Design>("designs");
+const assets = new PersistentMap<StoredAsset>("design_assets");
 
 const MAX_ASSET_BYTES = 2 * 1024 * 1024; // 2 MB per uploaded image
 
@@ -67,7 +68,7 @@ const MAGIC: Array<{ mime: string; test: (b: Buffer) => boolean }> = [
 @Injectable()
 export class DesignsService {
   constructor() {
-    this.seedDemoDesigns();
+    if (process.env["NODE_ENV"] !== "production") this.seedDemoDesigns();
   }
 
   /** Saved designs for the demo customer (usr_customer) so /account/saved-designs is not empty. */

@@ -19,9 +19,14 @@ export class AiService {
     const imageProviders = this.gateway.candidateProviders("image");
     const textProviders = this.gateway.candidateProviders("text");
     return {
-      // Kit artwork is rendered locally, so design generation is always live.
+      // Kit artwork is rendered locally, so generating designs always works. Whether an
+      // AI model reads the brief depends on a configured provider: say which, plainly.
       live: true,
-      provider: "Spized Kit Engine",
+      aiModelConnected: textProviders.length > 0,
+      provider:
+        textProviders.length > 0
+          ? "Spized Kit Engine + AI brief reader"
+          : "Spized Kit Engine (rule-based brief matching, no AI model connected)",
       model: "vector kit renderer",
       mode: "live" as const,
       freeTier: true,

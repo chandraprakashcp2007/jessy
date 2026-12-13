@@ -5,6 +5,7 @@ import Link from "next/link";
 import { MapPin, Mail, Phone, Send, ArrowRight, Check, Clock, Shield } from "lucide-react";
 import { Button, Input, Textarea, Badge, Card, Alert } from "@/lib/ui";
 import { BRAND } from "@shared/index";
+import { submitEnquiry } from "@/lib/api-client";
 
 const CONTACT_METHODS = [
   { icon: Mail, label: "Email", value: "support@spized.in", note: "We reply within 1–2 working days." },
@@ -29,6 +30,8 @@ export function ContactPage() {
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Honeypot for bots; hidden from people and assistive technology.
+  const [website, setWebsite] = useState("");
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -38,9 +41,22 @@ export function ContactPage() {
     }
     setSending(true);
     setError(null);
-    await new Promise((r) => setTimeout(r, 900));
-    setSending(false);
-    setSent(true);
+    try {
+      await submitEnquiry({
+        kind: /bulk|team|organi[sz]ation|quote/i.test(subject) ? "BULK" : "CONTACT",
+        name: name.trim(),
+        email: email.trim(),
+        phone: phone.trim() || undefined,
+        subject: subject.trim() || undefined,
+        message: message.trim(),
+        website,
+      });
+      setSent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Your message could not be sent. Please try again or email us.");
+    } finally {
+      setSending(false);
+    }
   };
 
   return (
@@ -137,6 +153,16 @@ export function ContactPage() {
                   <Input label="Phone (optional)" type="tel" value={phone} onChange={(e) => setPhone(e.target.value)} placeholder="+91 98765 43210" />
                   <Input label="Subject" value={subject} onChange={(e) => setSubject(e.target.value)} placeholder="e.g. Bulk order enquiry" />
                   <Textarea label="Message" value={message} onChange={(e) => setMessage(e.target.value)} placeholder="Tell us how we can help…" rows={5} />
+                  <input
+                    type="text"
+                    name="website"
+                    value={website}
+                    onChange={(e) => setWebsite(e.target.value)}
+                    tabIndex={-1}
+                    autoComplete="off"
+                    aria-hidden="true"
+                    className="hidden"
+                  />
                   {error && <Alert variant="error" className="mt-2">{error}</Alert>}
                   <Button variant="primary" size="lg" type="submit" isLoading={sending} leftIcon={<Send size={16} />} className="w-full">
                     Send message

@@ -1,4 +1,5 @@
 import { BadRequestException, Injectable, OnModuleInit } from "@nestjs/common";
+import { PersistentMap } from "../persistence/store";
 import { ProductsService } from "../products/products.service";
 import {
   FALLBACK_BASE_PRICE,
@@ -43,15 +44,20 @@ export interface CartItem {
 
 @Injectable()
 export class CartService implements OnModuleInit {
-  private carts = new Map<string, CartItem[]>();
+  private carts = new PersistentMap<CartItem[]>("carts");
   /** Coupon applied to each user's cart. The discount is computed here, never by the browser. */
-  private appliedCoupons = new Map<string, { code: string; percent: number }>();
+  private appliedCoupons = new PersistentMap<{ code: string; percent: number }>("cart_coupons");
 
   /**
    * Valid codes come from COUPON_CODES ("CODE:percent,CODE2:percent"). Outside production
    * the development code SAVE10 exists when nothing is configured; production has no
    * coupons until the business configures them.
    */
+  /** Configured coupon codes (from COUPON_CODES) for the admin dashboard. */
+  couponCodes() {
+    return Array.from(this.couponTable().entries()).map(([code, percent]) => ({ code, percent }));
+  }
+
   private couponTable(): Map<string, number> {
     const env = process.env as Record<string, string | undefined>;
     const raw = env["COUPON_CODES"] ?? (env["NODE_ENV"] === "production" ? "" : "SAVE10:10");
@@ -71,6 +77,8 @@ export class CartService implements OnModuleInit {
    * are testable immediately after sign-in. In-memory, like the rest of the cart.
    */
   async onModuleInit() {
+    // Development only: production carts start empty.
+    if (process.env["NODE_ENV"] === "production") return;
     if (this.carts.size > 0) return;
     const demo: CartItemInput[] = [
       {
@@ -153,6 +161,9 @@ export class CartService implements OnModuleInit {
 
   async addItem(userId: string, input: CartItemInput) {
     if (!input?.productId) throw new BadRequestException("A productId is required.");
+    if (!this.products.isPurchasable(input.productSlug ?? input.productId)) {
+      throw new BadRequestException("This product is currently unavailable.");
+    }
     const quantity = Math.max(1, Math.min(10, Number(input.quantity) || 1));
     const { unitPrice, breakdown, slug, imageUrl } = await this.priceLine({ ...input, quantity });
 
@@ -217,7 +228,8 @@ export class CartService implements OnModuleInit {
   }
 
   async clearCart(userId: string) {
-    this.carts.delete(userId);
+    // Stored as an empty list (not deleted) so a restart cannot bring back seeded lines.
+    this.carts.set(userId, []);
     this.appliedCoupons.delete(userId);
     return {
       success: true,

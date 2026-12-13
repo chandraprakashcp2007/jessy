@@ -1,6 +1,11 @@
-import { BadRequestException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
-import { dirname, join } from "path";
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, OnModuleInit } from "@nestjs/common";
+import { existsSync, readFileSync } from "fs";
+import { join } from "path";
+import { PersistentMap } from "../persistence/store";
+
+/** One durable document holds the organisations state; uploaded PO files are stored separately. */
+const orgState = new PersistentMap<PersistedState>("organisations_state");
+const orgDocuments = new PersistentMap<{ mimeType: string; base64: string }>("organisation_documents");
 
 // The workspace has no PostgreSQL instance, so quotations and purchase orders are
 // stored in a JSON file under apps/api/.data. The file survives process restarts.
@@ -137,20 +142,25 @@ export class OrganisationsService implements OnModuleInit {
   private quotationCounter = 0;
   private poCounter = 0;
 
-  private get storeFile(): string {
+  /** Legacy JSON file from earlier builds; read once to migrate into the database. */
+  private get legacyFile(): string {
     const dir = process.env["DATA_DIR"] || join(process.cwd(), ".data");
     return join(dir, "organisations.json");
   }
 
   onModuleInit() {
     this.load();
-    if (this.organisations.size === 0) this.seed();
+    // Sample organisations are for development only.
+    if (this.organisations.size === 0 && process.env["NODE_ENV"] !== "production") this.seed();
   }
 
   private load() {
     try {
-      if (!existsSync(this.storeFile)) return;
-      const raw = JSON.parse(readFileSync(this.storeFile, "utf8")) as Partial<PersistedState>;
+      let raw: Partial<PersistedState> | undefined = orgState.get("state");
+      if (!raw && existsSync(this.legacyFile)) {
+        raw = JSON.parse(readFileSync(this.legacyFile, "utf8")) as Partial<PersistedState>;
+      }
+      if (!raw) return;
       for (const org of raw.organisations ?? []) this.organisations.set(org.id, org);
       for (const member of raw.members ?? []) {
         this.membersByOrg.set(member.organisationId, [...(this.membersByOrg.get(member.organisationId) ?? []), member]);
@@ -175,17 +185,7 @@ export class OrganisationsService implements OnModuleInit {
       quotationCounter: this.quotationCounter,
       poCounter: this.poCounter,
     };
-    try {
-      const dir = dirname(this.storeFile);
-      mkdirSync(dir, { recursive: true });
-      const temp = `${this.storeFile}.tmp`;
-      writeFileSync(temp, JSON.stringify(state, null, 2), "utf8");
-      renameSync(temp, this.storeFile);
-    } catch (error) {
-      throw new BadRequestException(
-        `Could not save the request. The server data folder is not writable: ${(error as Error).message}`
-      );
-    }
+    orgState.set("state", state);
   }
 
   private seed() {
@@ -235,8 +235,37 @@ export class OrganisationsService implements OnModuleInit {
     this.persist();
   }
 
-  async list(userId: string, options?: { status?: string }) {
-    const items = Array.from(this.organisations.values());
+  // ── access ────────────────────────────────────────────────────────────────
+  /** Active membership of the user in the organisation, if any. */
+  membership(organisationId: string, userId: string) {
+    return (this.membersByOrg.get(organisationId) ?? []).find((m) => m.userId === userId && m.status === "ACTIVE");
+  }
+
+  /**
+   * Resolves an organisation the actor may see: a member, or staff. Others get 404,
+   * so organisation ids cannot be probed.
+   */
+  accessible(idOrSlug: string, actor: { id: string; staff?: boolean }) {
+    const org =
+      this.organisations.get(idOrSlug) ?? Array.from(this.organisations.values()).find((o) => o.slug === idOrSlug);
+    if (!org || !(actor.staff || this.membership(org.id, actor.id))) {
+      throw new NotFoundException("Organisation not found.");
+    }
+    return org;
+  }
+
+  /** Owners and admins of the organisation (or staff) may change it. */
+  manageable(id: string, actor: { id: string; staff?: boolean }) {
+    const org = this.accessible(id, actor);
+    const role = this.membership(org.id, actor.id)?.role;
+    if (!actor.staff && role !== "OWNER" && role !== "ADMIN") {
+      throw new ForbiddenException("Only an owner or admin of this organisation can change it.");
+    }
+    return org;
+  }
+
+  async list(userId: string, options?: { status?: string }, staff = false) {
+    const items = Array.from(this.organisations.values()).filter((o) => staff || this.membership(o.id, userId));
     const filtered = options?.status ? items.filter((o) => o.status === options.status) : items;
     return { data: filtered, meta: { total: filtered.length } };
   }
@@ -301,7 +330,21 @@ export class OrganisationsService implements OnModuleInit {
   async update(id: string, input: Partial<Organisation>) {
     const org = this.organisations.get(id);
     if (!org) throw new NotFoundException("Organisation not found.");
-    Object.assign(org, input, { updatedAt: new Date().toISOString() });
+    // Only descriptive fields are client-writable. Verification, status, slug and ids are not.
+    const EDITABLE = ["name", "description", "registrationNumber", "gstNumber", "primaryEmail", "primaryPhone", "city", "state", "pincode"] as const;
+    for (const key of EDITABLE) {
+      const value = (input as Record<string, unknown>)[key];
+      if (value === undefined) continue;
+      if (value !== null && typeof value !== "string") throw new BadRequestException(`${key} must be text.`);
+      const text = typeof value === "string" ? value.trim().slice(0, key === "description" ? 1000 : 160) : undefined;
+      if (key === "name") {
+        if (!text || text.length < 2) throw new BadRequestException("Organisation name is required.");
+        org.name = text;
+      } else {
+        (org as unknown as Record<string, unknown>)[key] = text || undefined;
+      }
+    }
+    org.updatedAt = new Date().toISOString();
     this.organisations.set(id, org);
     this.persist();
     return { success: true, data: org };
@@ -565,28 +608,23 @@ export class OrganisationsService implements OnModuleInit {
     return { success: true, data: po };
   }
 
-  documentPath(id: string): { path: string; name: string } | null {
+  documentContent(id: string): { buffer: Buffer; name: string; mimeType: string } | null {
     const po = this.purchaseOrderRecords.get(id);
     if (!po?.document?.storedName) return null;
-    return { path: join(this.uploadsDir, po.document.storedName), name: po.document.name };
-  }
-
-  private get uploadsDir(): string {
-    const dir = process.env["DATA_DIR"] || join(process.cwd(), ".data");
-    return join(dir, "uploads");
+    let stored = orgDocuments.get(po.document.storedName);
+    if (!stored) {
+      // Files uploaded by earlier builds were written to DATA_DIR/uploads.
+      const legacy = join(process.env["DATA_DIR"] || join(process.cwd(), ".data"), "uploads", po.document.storedName);
+      if (!existsSync(legacy)) return null;
+      stored = { mimeType: po.document.mimeType ?? "application/octet-stream", base64: readFileSync(legacy).toString("base64") };
+    }
+    return { buffer: Buffer.from(stored.base64, "base64"), name: po.document.name, mimeType: stored.mimeType };
   }
 
   private saveDocument(id: string, base64: string, mimeType: string): string {
     const extension = mimeType === "application/pdf" ? "pdf" : mimeType === "image/png" ? "png" : "jpg";
     const storedName = `${id}.${extension}`;
-    try {
-      mkdirSync(this.uploadsDir, { recursive: true });
-      writeFileSync(join(this.uploadsDir, storedName), Buffer.from(base64, "base64"));
-    } catch (error) {
-      throw new BadRequestException(
-        `Could not save the purchase order document: ${(error as Error).message}`
-      );
-    }
+    orgDocuments.set(storedName, { mimeType, base64 });
     return storedName;
   }
 

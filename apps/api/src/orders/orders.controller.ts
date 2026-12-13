@@ -7,6 +7,8 @@ import {
   Put,
   UseGuards,
   Req,
+  Query,
+  NotFoundException,
 } from "@nestjs/common";
 import { Request as ExpressRequest } from "express";
 import {
@@ -19,6 +21,7 @@ import { OrdersService } from "./orders.service";
 import { JwtAuthGuard } from "../auth/jwt-auth.guard";
 import { Roles } from "../ai/roles.decorator";
 import { RolesGuard } from "../ai/roles.guard";
+import { RateLimit, RateLimitGuard } from "../common/rate-limit.guard";
 
 /** Staff who run fulfilment. Customers can never move their own order through these states. */
 const FULFILMENT_STAFF = ["SUPER_ADMIN", "PRODUCTION_MANAGER", "QUALITY_CONTROL", "INVENTORY_MANAGER", "SALES_MANAGER"];
@@ -91,11 +94,9 @@ export class OrdersController {
     @Req() req: ExpressRequest
   ) {
     const order = await this.orders.findOne(id);
-    if (!order)
-      return { success: false, message: "Order not found." };
-    if (order.userId !== (req.user as any).id) {
-      // In production, also allow org/team managers to view their org's orders.
-      return { success: false, message: "Order not found." };
+    // Same 404 for missing and for someone else's order, so ids cannot be probed.
+    if (!order || (order.userId !== (req.user as any).id && !isStaff(req))) {
+      throw new NotFoundException("Order not found.");
     }
     return { success: true, data: order };
   }
@@ -109,9 +110,12 @@ export class OrdersController {
   async updateStatus(
     @Param("id") id: string,
     @Req() req: ExpressRequest,
-    @Body() body: { status: string }
+    @Body() body: { status: string; note?: string }
   ) {
-    return this.orders.updateStatus(id, body.status as any);
+    const by = (req.user as { email?: string } | undefined)?.email ?? "staff";
+    const result = await this.orders.updateStatus(id, body.status as any, by, typeof body.note === "string" ? body.note.slice(0, 300) : undefined);
+    if (!result) throw new NotFoundException("Order not found.");
+    return result;
   }
 
   @Post(":id/payment/confirm")
@@ -177,5 +181,21 @@ export class OrdersController {
       return { success: false, message: "Order not found." };
     }
     return this.orders.getInventoryStatus(id);
+  }
+}
+
+/** Public order tracking: order number + checkout email. Rate limited; reveals progress only. */
+@ApiTags("orders")
+@UseGuards(RateLimitGuard)
+@Controller("tracking")
+export class TrackingController {
+  constructor(private readonly orders: OrdersService) {}
+
+  @Get()
+  @RateLimit(30, 600)
+  async track(@Query("orderNumber") orderNumber: string, @Query("email") email: string) {
+    const result = await this.orders.track(orderNumber, email);
+    if (!result) throw new NotFoundException("We could not find an order with that number and email.");
+    return { success: true, data: result };
   }
 }

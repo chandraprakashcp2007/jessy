@@ -152,11 +152,12 @@ export function ShopPageInner() {
     [category, gender, productCategory, variant, sleeve, manufacturer].filter((v) => v !== "all").length +
     (query.trim() ? 1 : 0);
 
+  // Every active filter applies together (AND); previously only the first one counted.
   const filtered: ApiProduct[] = useMemo(() => {
-    const items = products ?? [];
+    let items = products ?? [];
     if (query.trim()) {
       const q = query.toLowerCase();
-      return items.filter(
+      items = items.filter(
         (p) =>
           p.name.toLowerCase().includes(q) ||
           p.category.toLowerCase().includes(q) ||
@@ -165,19 +166,19 @@ export function ShopPageInner() {
       );
     }
     if (gender !== "all") {
-      return items.filter((p) => p.version.toLowerCase().includes(gender));
+      items = items.filter((p) => p.version.toLowerCase().includes(gender));
     }
     if (productCategory !== "all") {
-      return items.filter((p) => p.name.toLowerCase().includes(productCategory) || p.category.toLowerCase().includes(productCategory.toLowerCase()));
+      items = items.filter((p) => p.name.toLowerCase().includes(productCategory) || p.category.toLowerCase().includes(productCategory.toLowerCase()));
     }
     if (variant !== "all") {
-      return items.filter((p) => p.construction.toLowerCase().includes(variant) || p.name.toLowerCase().includes(variant));
+      items = items.filter((p) => p.construction.toLowerCase().includes(variant) || p.name.toLowerCase().includes(variant));
     }
     if (sleeve !== "all") {
-      return items.filter((p) => p.construction.toLowerCase().includes(sleeve) || p.name.toLowerCase().includes(sleeve));
+      items = items.filter((p) => p.construction.toLowerCase().includes(sleeve) || p.name.toLowerCase().includes(sleeve));
     }
     if (manufacturer !== "all") {
-      return items.filter((p) => p.manufacturer === manufacturer);
+      items = items.filter((p) => p.manufacturer === manufacturer);
     }
     return items;
   }, [products, query, gender, productCategory, variant, sleeve, manufacturer]);

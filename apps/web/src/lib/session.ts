@@ -105,6 +105,12 @@ export function refreshAccessToken(): Promise<string | null> {
       };
       const accessToken = json.data?.accessToken;
       if (!res.ok || json.success === false || !accessToken) {
+        // Refresh tokens are single-use. If another tab already rotated this one, it has
+        // stored a newer session: use that instead of signing the user out.
+        const latest = readStoredSession();
+        if (latest?.refreshToken && latest.refreshToken !== session.refreshToken && latest.token) {
+          return latest.token;
+        }
         // The refresh token itself is no longer valid: the user must sign in again.
         clearStoredSession();
         return null;

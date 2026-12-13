@@ -24,30 +24,13 @@ import { useAuth } from "@/lib/auth-context";
 import { fetchProductBySlug, addCartItem, validatePinCode, fetchProductPrice, fetchSampleEligibility, type ApiProduct } from "@/lib/api-client";
 import { garmentIdForProductSlug } from "@/lib/studio/config";
 
+/** The product's own measured chart (cm). No invented fallback: missing means "ask us". */
 function sizeChartFor(product: ApiProduct) {
-  return product.sizeChart && product.sizeChart.length > 0
-    ? product.sizeChart
-    : [
-        { size: "XS", chestCm: 102, waistCm: 76, lengthCm: 62, shoulderCm: 44 },
-        { size: "S", chestCm: 107, waistCm: 81, lengthCm: 64, shoulderCm: 46 },
-        { size: "M", chestCm: 112, waistCm: 86, lengthCm: 66, shoulderCm: 48 },
-        { size: "L", chestCm: 117, waistCm: 91, lengthCm: 68, shoulderCm: 50 },
-        { size: "XL", chestCm: 122, waistCm: 96, lengthCm: 70, shoulderCm: 52 },
-        { size: "XXL", chestCm: 127, waistCm: 102, lengthCm: 72, shoulderCm: 54 },
-      ];
+  return product.sizeChart && product.sizeChart.length > 0 ? product.sizeChart : [];
 }
 
 function sizeInfoFor(product: ApiProduct, size: string) {
-  // Mirror the seed size data until the backend returns variant size charts.
-  const fallback: Record<string, { chest: string; waist: string; length: string }> = {
-    XS: { chest: "34", waist: "28", length: "24" },
-    S: { chest: "36", waist: "30", length: "25" },
-    M: { chest: "38", waist: "32", length: "26" },
-    L: { chest: "40", waist: "34", length: "27" },
-    XL: { chest: "42", waist: "36", length: "28" },
-    XXL: { chest: "44", waist: "38", length: "29" },
-  };
-  return fallback[size];
+  return sizeChartFor(product).find((row) => row.size === size) ?? null;
 }
 
 export function ProductPage({ slug }: { slug: string }) {
@@ -386,9 +369,10 @@ export function ProductPage({ slug }: { slug: string }) {
               </div>
               {selectedSize && sizeInfoFor(product, selectedSize) && (
                 <div className="mt-2 flex gap-4 text-xs text-steel border-t border-grey/20 pt-2">
-                  <span>Chest: {sizeInfoFor(product, selectedSize).chest}&quot;</span>
-                  <span>Waist: {sizeInfoFor(product, selectedSize).waist}&quot;</span>
-                  <span>Length: {sizeInfoFor(product, selectedSize).length}&quot;</span>
+                  {/* Garment measurements from the product's size chart, in cm. */}
+                  <span>Chest: {sizeInfoFor(product, selectedSize)!.chestCm} cm</span>
+                  <span>Waist: {sizeInfoFor(product, selectedSize)!.waistCm} cm</span>
+                  <span>Length: {sizeInfoFor(product, selectedSize)!.lengthCm} cm</span>
                 </div>
               )}
             </div>

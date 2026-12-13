@@ -4,6 +4,7 @@ import { useState } from "react";
 import { MapPin, Mail, Phone, Send, ArrowRight, Check, Building2, GraduationCap, Users } from "lucide-react";
 import { Button, Input, Textarea, Badge, Card, Alert } from "@/lib/ui";
 import { BRAND } from "@shared/index";
+import { submitEnquiry } from "@/lib/api-client";
 
 const OPEN_ROLES = [
   {
@@ -30,25 +31,43 @@ const OPEN_ROLES = [
 ];
 
 export function CareersPage() {
-  const [attached, setAttached] = useState<File | null>(null);
-  const [form, setForm] = useState({ name: "", email: "", phone: "", role: "", experience: "", cover: "" });
+  const [form, setForm] = useState({ name: "", email: "", phone: "", role: "", experience: "", cover: "", cvLink: "" });
+  const [error, setError] = useState<string | null>(null);
   const [sent, setSent] = useState(false);
   const [sending, setSending] = useState(false);
-
-  const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0] ?? null;
-    setAttached(file);
-  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!form.name.trim() || !form.email.trim() || !form.role.trim() || !form.cover.trim()) {
+      setError("Please fill in your name, email, the role and a cover note.");
+      return;
+    }
+    if (form.cvLink.trim() && !/^https:\/\//i.test(form.cvLink.trim())) {
+      setError("The CV link must start with https://");
       return;
     }
     setSending(true);
-    await new Promise((r) => setTimeout(r, 900));
-    setSending(false);
-    setSent(true);
+    setError(null);
+    try {
+      const extras = [
+        form.experience.trim() && `Experience: ${form.experience.trim()}`,
+        form.cvLink.trim() && `CV: ${form.cvLink.trim()}`,
+      ].filter(Boolean);
+      await submitEnquiry({
+        kind: "CAREERS",
+        name: form.name.trim(),
+        email: form.email.trim(),
+        phone: form.phone.trim() || undefined,
+        subject: `Application: ${form.role}`,
+        role: form.role,
+        message: [form.cover.trim(), ...extras].join("\n\n"),
+      });
+      setSent(true);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Your application could not be sent. Please try again.");
+    } finally {
+      setSending(false);
+    }
   };
 
   const year = new Date().getFullYear();
@@ -225,18 +244,14 @@ export function CareersPage() {
                     className="w-full rounded-xl border border-grey/70 bg-white px-4 py-3 text-sm text-charcoal placeholder:text-steel resize-y focus:outline-none focus:ring-2 focus:ring-lime/60 focus:border-navy"
                   />
                 </div>
-                <div>
-                  <label className="mb-1.5 block text-sm font-semibold text-navy">Attach your CV (optional)</label>
-                  <input
-                    type="file"
-                    accept=".pdf,.doc,.docx,.txt"
-                    onChange={handleFileChange}
-                    className="block w-full text-sm text-steel file:mr-4 file:py-1.5 file:px-4 file:rounded-lg file:border-0 file:text-sm file:font-medium file:bg-navy/5 file:text-navy hover:file:bg-navy/10 cursor-pointer"
-                  />
-                  {attached && (
-                    <p className="mt-1 text-xs text-steel">Selected file: {attached.name}</p>
-                  )}
-                </div>
+                <Input
+                  label="Link to your CV or LinkedIn (optional)"
+                  type="url"
+                  value={form.cvLink}
+                  onChange={(e) => setForm({ ...form, cvLink: e.target.value })}
+                  placeholder="https://drive.google.com/… or https://linkedin.com/in/…"
+                />
+                {error && <Alert variant="error">{error}</Alert>}
                 <Button variant="primary" type="submit" size="lg" isLoading={sending} className="w-full">
                   Submit application
                 </Button>

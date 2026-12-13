@@ -1,3 +1,4 @@
+import { PersistentMap } from "../persistence/store";
 import { Injectable } from "@nestjs/common";
 import * as crypto from "crypto";
 import { v4 as uuidv4 } from "uuid";
@@ -70,8 +71,8 @@ export class ProviderStore {
   /** provider id → AES-GCM encrypted API key. */
   private credentials = new Map<string, string>();
   private requests: AiRequestRecord[] = [];
-  private patterns = new Map<string, GeneratedPatternRecord>();
-  private userDailyCounts = new Map<string, { day: string; image: number; text: number }>();
+  private patterns = new PersistentMap<GeneratedPatternRecord>("ai_patterns");
+  private userDailyCounts = new PersistentMap<{ day: string; image: number; text: number }>("ai_daily_usage");
 
   settings: GatewaySettings = {
     primary: { image: null, text: null },

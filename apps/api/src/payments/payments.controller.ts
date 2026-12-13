@@ -1,3 +1,4 @@
+import { PersistentMap } from "../persistence/store";
 import {
   Controller,
   Post,
@@ -21,6 +22,9 @@ import { Roles } from "../ai/roles.decorator";
 import { RolesGuard } from "../ai/roles.guard";
 
 type RawRequest = ExpressRequest & { rawBody?: Buffer };
+
+
+const processedWebhookEvents = new PersistentMap<{ at: string; event: string }>("payment_webhook_events");
 
 @ApiTags("payments")
 @Controller("payments")
@@ -121,9 +125,19 @@ export class PaymentsController {
   @Post("webhook/razorpay")
   @HttpCode(200)
   @ApiOperation({ summary: "Razorpay webhook (signature verified)" })
-  async razorpayWebhook(@Req() req: RawRequest, @Headers("x-razorpay-signature") signature?: string) {
+  async razorpayWebhook(
+    @Req() req: RawRequest,
+    @Headers("x-razorpay-signature") signature?: string,
+    @Headers("x-razorpay-event-id") eventId?: string,
+  ) {
     if (!this.payments.verifyWebhook(req.rawBody, signature)) {
       throw new UnauthorizedException("Invalid webhook signature.");
+    }
+    // Razorpay retries deliveries; each event id is processed once (stored durably).
+    if (eventId) {
+      const key = String(eventId).slice(0, 80);
+      if (processedWebhookEvents.has(key)) return { received: true, duplicate: true };
+      processedWebhookEvents.set(key, { at: new Date().toISOString(), event: String((req.body as { event?: string })?.event ?? "") });
     }
     const event = req.body as {
       event?: string;

@@ -198,7 +198,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
           "Content-Type": "application/json",
           Authorization: `Bearer ${current.token}`,
         },
-        body: "{}",
+        // Revoke this device's refresh token only; other signed-in devices stay signed in.
+        body: JSON.stringify({ refreshToken: current.refreshToken }),
       }).catch(() => {
         // A failed revoke must not keep the user signed in on this device.
       });

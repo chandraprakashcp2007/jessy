@@ -82,7 +82,8 @@ export interface StudioApi {
   /** Re-frames the garment in the current view. */
   fit: () => void;
   setView: (view: ViewPreset) => void;
-  capture: (view?: ViewPreset) => string | null;
+  /** JPEG of the viewport, or with `cutout` a PNG of the garment alone on transparency. */
+  capture: (view?: ViewPreset, options?: { cutout?: boolean }) => string | null;
   getDistance: () => number;
 }
 
@@ -315,7 +316,7 @@ function SceneRig({
         offset.applyAxisAngle(UP, delta);
         moveTo(target.clone().add(offset), target, 0.45);
       },
-      capture: (target?: ViewPreset) => {
+      capture: (target?: ViewPreset, options?: { cutout?: boolean }) => {
         // Captures always render the requested preset at full framing, then put the
         // camera back exactly where the customer left it.
         const controls = controlsRef.current;
@@ -323,13 +324,29 @@ function SceneRig({
         const previousTarget = controls ? controls.target.clone() : centerRef.current.clone();
         const running = tweenRef.current;
         if (target) applyView(target, homeDistanceRef.current, false);
+        // Cut-out: no background colour and no floor shadow, so only the garment remains.
+        const cutout = Boolean(options?.cutout);
+        const background = scene.background;
+        const floor = cutout ? scene.getObjectByName("studio-floor") : undefined;
+        const clearAlpha = gl.getClearAlpha();
+        if (cutout) {
+          scene.background = null;
+          gl.setClearAlpha(0);
+          if (floor) floor.visible = false;
+        }
         gl.render(scene, camera);
         gl.render(scene, camera);
         let dataUrl: string | null = null;
         try {
-          dataUrl = gl.domElement.toDataURL("image/jpeg", 0.85);
+          dataUrl = cutout ? gl.domElement.toDataURL("image/png") : gl.domElement.toDataURL("image/jpeg", 0.85);
         } catch {
           dataUrl = null;
+        }
+        if (cutout) {
+          scene.background = background;
+          gl.setClearAlpha(clearAlpha);
+          if (floor) floor.visible = true;
+          gl.render(scene, camera);
         }
         if (target) {
           camera.position.copy(previous);
@@ -552,6 +569,7 @@ export function StudioCanvas({
           <StudioEnvironment />
 
           {/* Contact shadow grounds the kit like a product shot instead of a floating mesh. */}
+          <group name="studio-floor">
           <ContactShadows
             position={[0, -0.375, 0]}
             opacity={0.62}
@@ -561,6 +579,7 @@ export function StudioCanvas({
             resolution={1024}
             color="#000000"
           />
+          </group>
 
           {/* Studio rig: soft ambient base, warm key, cool fill, lime rim. */}
           <ambientLight intensity={0.42} />

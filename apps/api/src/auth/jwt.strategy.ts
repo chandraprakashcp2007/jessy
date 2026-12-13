@@ -22,7 +22,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     return {
       id: payload.sub,
       email: payload.email,
-      role: payload.role,
+      // The stored role, not the token claim, so a role change applies immediately.
+      role: (user as { role?: string }).role ?? payload.role,
     };
   }
 }

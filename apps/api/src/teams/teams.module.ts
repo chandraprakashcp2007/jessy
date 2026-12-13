@@ -1,11 +1,11 @@
 import { Module } from "@nestjs/common";
-import { TeamsController } from "./teams.controller";
+import { SizeCollectionController, TeamsController } from "./teams.controller";
 import { TeamsService } from "./teams.service";
 import { AuthModule } from "../auth/auth.module";
 
 @Module({
   imports: [AuthModule],
-  controllers: [TeamsController],
+  controllers: [TeamsController, SizeCollectionController],
   providers: [TeamsService],
   exports: [TeamsService],
 })

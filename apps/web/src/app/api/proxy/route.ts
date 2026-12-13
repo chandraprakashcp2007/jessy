@@ -38,6 +38,17 @@ async function forward(request: NextRequest) {
   if (contentType) headers["Content-Type"] = contentType;
   const authorization = request.headers.get("authorization");
   if (authorization) headers["Authorization"] = authorization;
+  // Pass the visitor's address so the API's per-client rate limits work behind this proxy.
+  // The API only trusts it with the shared secret (server-side env, never sent to browsers).
+  const proxyKey = process.env.PROXY_SHARED_SECRET;
+  if (proxyKey) {
+    // On Vercel, x-forwarded-for is set by the platform edge, not by the client.
+    const clientIp = request.ip || request.headers.get("x-forwarded-for")?.split(",")[0]?.trim();
+    if (clientIp) {
+      headers["X-Spized-Client-IP"] = clientIp;
+      headers["X-Spized-Proxy-Key"] = proxyKey;
+    }
+  }
 
   let body: string | undefined;
   if (request.method !== "GET" && request.method !== "HEAD") {

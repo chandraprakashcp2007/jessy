@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException, ConflictException } from "@nestjs/co
 import { JwtService } from "@nestjs/jwt";
 import * as bcrypt from "bcryptjs";
 import { v4 as uuidv4 } from "uuid";
+import { PersistentMap } from "../persistence/store";
 
 // In production, import PrismaClient from @prisma/client and use real models.
 // This stub keeps the module self-contained and clearly labelled for the missing DB wiring.
@@ -17,9 +18,20 @@ interface UserRecord {
   refreshTokens: Set<string>;
 }
 
-// Demo user store for local development without a running database.
-// Replace with real Prisma queries before production.
-const DEMO_USERS = new Map<string, UserRecord & { refreshTokens: Set<string> }>();
+// Accounts, keyed by email. Durable: PersistentMap writes through to Postgres
+// (DATABASE_URL) or to the embedded PGlite database under DATA_DIR.
+const DEMO_USERS = new PersistentMap<UserRecord & { refreshTokens: Set<string> }>("users");
+const MAX_REFRESH_TOKENS = 10;
+
+function remember(user: UserRecord & { refreshTokens: Set<string> }, token: string) {
+  user.refreshTokens.add(token);
+  // Keep only the newest sessions so the set cannot grow without bound.
+  while (user.refreshTokens.size > MAX_REFRESH_TOKENS) {
+    const oldest = user.refreshTokens.values().next().value as string;
+    user.refreshTokens.delete(oldest);
+  }
+  DEMO_USERS.touch(user.email);
+}
 
 @Injectable()
 export class AuthService {
@@ -100,7 +112,11 @@ export class AuthService {
       const user = Array.from(DEMO_USERS.values()).find(
         (candidate) => candidate.id === payload.sub
       );
-      if (!user) return null;
+      if (!user || payload.type !== "refresh") return null;
+      // Rotation: a refresh token is single-use. An unknown or already-used token is
+      // rejected (it may have been stolen and replayed).
+      if (!user.refreshTokens.has(refreshToken)) return null;
+      user.refreshTokens.delete(refreshToken);
       // Re-issue tokens
       const newAccess = this.jwtService.sign(
         { sub: user.id, email: user.email, role: user.role },
@@ -108,13 +124,41 @@ export class AuthService {
       );
       const newRefresh = this.jwtService.sign(
         { sub: user.id, type: "refresh" },
-        { secret: process.env["JWT_REFRESH_SECRET"] || "change-me-refresh-secret", expiresIn: "7d" }
+        { secret: process.env["JWT_REFRESH_SECRET"] || "change-me-refresh-secret", expiresIn: "7d", jwtid: uuidv4() }
       );
-      user.refreshTokens.add(newRefresh);
+      remember(user, newRefresh);
       return { accessToken: newAccess, refreshToken: newRefresh };
     } catch {
       return null;
     }
+  }
+
+  /** Revoke refresh tokens: one (this device) or, without a token, every session. */
+  async revoke(userId: string, refreshToken?: string) {
+    for (const user of DEMO_USERS.values()) {
+      if (user.id !== userId) continue;
+      if (refreshToken) user.refreshTokens.delete(refreshToken);
+      else user.refreshTokens.clear();
+      DEMO_USERS.touch(user.email);
+    }
+  }
+
+  /** All accounts without secrets (admin listing). */
+  listUsers() {
+    return Array.from(DEMO_USERS.values()).map((u) => this.sanitiseUser(u));
+  }
+
+  /** Change a user's role (admin only, enforced by the controller). */
+  setRole(userId: string, role: string) {
+    for (const user of DEMO_USERS.values()) {
+      if (user.id === userId) {
+        user.role = role;
+        user.refreshTokens.clear();
+        DEMO_USERS.touch(user.email);
+        return this.sanitiseUser(user);
+      }
+    }
+    return null;
   }
 
   async findById(id: string) {
@@ -133,14 +177,15 @@ export class AuthService {
     );
     const refreshToken = this.jwtService.sign(
       { sub: user.id, type: "refresh" },
-      { secret: process.env["JWT_REFRESH_SECRET"] || "change-me-refresh-secret", expiresIn: "7d" }
+      { secret: process.env["JWT_REFRESH_SECRET"] || "change-me-refresh-secret", expiresIn: "7d", jwtid: uuidv4() }
     );
-    user.refreshTokens.add(refreshToken);
+    remember(user, refreshToken);
     return { accessToken, refreshToken };
   }
 
   private sanitiseUser(user: UserRecord) {
-    const { passwordHash, ...safe } = user;
+    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    const { passwordHash, refreshTokens, ...safe } = user;
     return safe;
   }
 }

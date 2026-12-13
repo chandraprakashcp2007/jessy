@@ -1,5 +1,6 @@
 import { Injectable, BadRequestException } from "@nestjs/common";
 import { CartService } from "../cart/cart.service";
+import { PersistentMap } from "../persistence/store";
 
 // In production, Orders use the Order/OrderItem/Payment/Invoice models with DB transactions.
 // This stub provides a realistic order placement flow for the demo checkout.
@@ -15,6 +16,14 @@ export type OrderStatus =
   | "DELIVERED"
   | "CANCELLED"
   | "REFUNDED";
+
+const ORDER_STATUSES = new Set<string>([
+  "PENDING", "PAID", "DESIGN_VALIDATION", "DESIGN_APPROVED", "PRODUCTION_STARTED",
+  "QUALITY_CHECK", "PACKED", "DISPATCHED", "DELIVERED", "CANCELLED", "REFUNDED",
+]);
+const FULFILMENT_STEPS = new Set<string>([
+  "DESIGN_VALIDATION", "DESIGN_APPROVED", "PRODUCTION_STARTED", "QUALITY_CHECK", "PACKED", "DISPATCHED", "DELIVERED",
+]);
 
 export type PaymentStatus = "PENDING" | "AUTHORIZED" | "CAPTURED" | "FAILED" | "EXPIRED";
 
@@ -133,10 +142,30 @@ const DEMO_SHIPPING_ADDRESS = {
 
 @Injectable()
 export class OrdersService {
-  private orders = new Map<string, any>();
+  // Durable: Postgres (DATABASE_URL) or embedded PGlite under DATA_DIR.
+  private orders = new PersistentMap<any>("orders");
 
   constructor(private readonly cart: CartService) {
-    this.seedDemoOrders();
+    // Sample history for the demo customer: development only, never in production.
+    if (process.env["NODE_ENV"] !== "production") this.seedDemoOrders();
+  }
+
+  /** Appends to the order's status history (who changed what, when) and persists. */
+  private record(order: any, status: string, by: string, note?: string) {
+    order.statusHistory = Array.isArray(order.statusHistory) ? order.statusHistory : [];
+    order.statusHistory.push({ status, at: new Date().toISOString(), by, ...(note ? { note } : {}) });
+    order.updatedAt = new Date().toISOString();
+    this.orders.set(order.id, order);
+  }
+
+  private nextOrderNumber() {
+    const year = new Date().getFullYear();
+    let max = 0;
+    for (const o of this.orders.values()) {
+      const m = /^SPZ-(\d{4})-(\d{6})$/.exec(o.orderNumber ?? "");
+      if (m && Number(m[1]) === year) max = Math.max(max, Number(m[2]));
+    }
+    return `SPZ-${year}-${String(max + 1).padStart(6, "0")}`;
   }
 
   /**
@@ -321,6 +350,8 @@ export class OrdersService {
       createdAt: input.createdAt,
       deliveredAt: input.deliveredAt,
       paymentIntent: `pi_demo_seed_${input.id}`,
+      paymentMode: "TEST",
+      statusHistory: [{ status: input.status, at: input.createdAt, by: "demo-seed" }],
     };
 
     this.orders.set(order.id, order);
@@ -372,9 +403,7 @@ export class OrdersService {
     const id = `ord_${Date.now()}_${Math.random()
       .toString(36)
       .slice(2, 6)}`;
-    const orderNumber = `SPZ-${new Date().getFullYear()}-${String(
-      this.orders.size + 1
-    ).padStart(6, "0")}`;
+    const orderNumber = this.nextOrderNumber();
 
     // Stub inventory logic: custom designs need tailoring → TAILORING_REQUIRED,
     // bulk low-quantity → LOW_STOCK, otherwise IN_STOCK. Production would hit a real stock service.
@@ -422,6 +451,7 @@ export class OrdersService {
       qualityStatus: "NOT_YET_CHECKED",
       schedulingState: "NOT_SCHEDULED",
       createdAt: new Date().toISOString(),
+      statusHistory: [{ status: "PENDING", at: new Date().toISOString(), by: "customer", note: "Order placed" }],
     };
 
     this.orders.set(id, order);
@@ -446,9 +476,15 @@ export class OrdersService {
     };
   }
 
-  async updateStatus(orderId: string, status: OrderStatus) {
+  async updateStatus(orderId: string, status: OrderStatus, by = "staff", note?: string) {
     const order = this.orders.get(orderId);
     if (!order) return null;
+    if (!ORDER_STATUSES.has(status)) throw new BadRequestException("Unknown order status.");
+    if (order.status === "REFUNDED") throw new BadRequestException("A refunded order cannot change status.");
+    // Fulfilment steps require a confirmed payment; cancelling does not.
+    if (FULFILMENT_STEPS.has(status) && order.paymentStatus !== "CAPTURED") {
+      throw new BadRequestException("This order has no confirmed payment yet.");
+    }
     order.status = status;
     if (status === "DELIVERED") {
       order.deliveredAt = new Date().toISOString();
@@ -460,7 +496,7 @@ export class OrdersService {
     if (status === "QUALITY_CHECK" && order.qualityStatus === "NOT_YET_CHECKED") {
       order.qualityStatus = "PENDING";
     }
-    this.orders.set(orderId, order);
+    this.record(order, status, by, note);
     return { success: true, data: order };
   }
 
@@ -478,7 +514,7 @@ export class OrdersService {
     } else {
       order.status = "DESIGN_VALIDATION"; // route failed items back for rework in this stub
     }
-    this.orders.set(orderId, order);
+    this.record(order, order.status, "quality-control", `Quality check ${body.status.toLowerCase()}${body.notes ? `: ${body.notes}` : ""}`);
     return { success: true, data: order };
   }
 
@@ -530,7 +566,10 @@ export class OrdersService {
 
   async attachProviderOrder(orderId: string, providerOrderId: string) {
     const order = this.orders.get(orderId);
-    if (order) order.providerOrderId = providerOrderId;
+    if (order) {
+      order.providerOrderId = providerOrderId;
+      this.orders.touch(orderId);
+    }
   }
 
   /**
@@ -550,6 +589,7 @@ export class OrdersService {
       order.paymentProvider = payment.provider;
       order.paymentMode = payment.mode;
       order.paidAt = new Date().toISOString();
+      this.record(order, "PAID", payment.mode === "MANUAL" ? "staff" : "payment-gateway", `Payment ${payment.mode.toLowerCase()} ${payment.providerPaymentId}`);
       // The lines now live on the order.
       if (order.userId) await this.cart.clearCart(order.userId);
     }
@@ -560,6 +600,70 @@ export class OrdersService {
     const order = Array.from(this.orders.values()).find((o) => o.providerOrderId === providerOrderId);
     if (!order) return null;
     return this.markPaid(order.id, { provider: "razorpay", providerPaymentId, mode: "LIVE" });
+  }
+
+  /**
+   * Public tracking: order number plus the email used at checkout. Returns progress only,
+   * never the address, phone or payment references. Mismatches look identical to unknown
+   * orders so order numbers cannot be enumerated.
+   */
+  async track(orderNumber: string, email: string) {
+    const number = String(orderNumber ?? "").trim().toUpperCase();
+    const mail = String(email ?? "").trim().toLowerCase();
+    if (!number || !mail) return null;
+    const order = Array.from(this.orders.values()).find(
+      (o) => o.orderNumber === number && String(o.contactEmail ?? "").toLowerCase() === mail
+    );
+    if (!order) return null;
+    return {
+      orderNumber: order.orderNumber,
+      status: order.status,
+      paymentStatus: order.paymentStatus,
+      createdAt: order.createdAt,
+      paidAt: order.paidAt,
+      deliveredAt: order.deliveredAt,
+      scheduledDeliveryDate: order.scheduledDeliveryDate,
+      itemCount: (order.items ?? []).reduce((n: number, i: any) => n + (i.quantity ?? 0), 0),
+      city: order.shippingAddress?.city,
+      history: (order.statusHistory ?? []).map((h: any) => ({ status: h.status, at: h.at })),
+    };
+  }
+
+  /** Staff: every order, newest first, with optional filters. */
+  async listAll(filter: { status?: string; paymentStatus?: string; q?: string } = {}) {
+    const q = filter.q?.trim().toLowerCase();
+    const data = Array.from(this.orders.values())
+      .filter((o) => !filter.status || o.status === filter.status)
+      .filter((o) => !filter.paymentStatus || o.paymentStatus === filter.paymentStatus)
+      .filter(
+        (o) =>
+          !q ||
+          String(o.orderNumber).toLowerCase().includes(q) ||
+          String(o.contactEmail ?? "").toLowerCase().includes(q) ||
+          String(o.shippingAddress?.fullName ?? "").toLowerCase().includes(q)
+      )
+      .sort((a, b) => String(b.createdAt).localeCompare(String(a.createdAt)));
+    return { data, meta: { total: data.length } };
+  }
+
+  /** Staff dashboard numbers, computed from stored orders. */
+  stats() {
+    const all = Array.from(this.orders.values());
+    const paid = all.filter((o) => o.paymentStatus === "CAPTURED");
+    const byStatus: Record<string, number> = {};
+    for (const o of all) byStatus[o.status] = (byStatus[o.status] ?? 0) + 1;
+    const since = Date.now() - 30 * 24 * 60 * 60 * 1000;
+    return {
+      orders: all.length,
+      paidOrders: paid.length,
+      pendingPayment: all.filter((o) => o.paymentStatus !== "CAPTURED" && o.status !== "CANCELLED").length,
+      revenue: paid.reduce((s, o) => s + (o.totalAmount ?? 0), 0),
+      revenueLast30Days: paid
+        .filter((o) => Date.parse(o.paidAt ?? o.createdAt) >= since)
+        .reduce((s, o) => s + (o.totalAmount ?? 0), 0),
+      testModeOrders: paid.filter((o) => o.paymentMode === "TEST").length,
+      byStatus,
+    };
   }
 
   /** Staff reconciliation for payments received outside checkout (bank transfer, PO). */

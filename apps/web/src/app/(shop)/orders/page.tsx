@@ -13,7 +13,7 @@ import {
   MapPin,
   ArrowRight,
 } from "lucide-react";
-import { Badge, Button, Card, EmptyState, Skeleton, cn } from "@/lib/ui";
+import { Alert, Badge, Button, Card, EmptyState, Skeleton, cn } from "@/lib/ui";
 import { useAuth } from "@/lib/auth-context";
 import {
   fetchOrders,
@@ -110,6 +110,7 @@ export default function OrdersPage() {
   const { token } = useAuth();
   const [orders, setOrders] = useState<ApiOrder[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const [inventoryMap, setInventoryMap] = useState<
     Map<string, { inventoryStatus: ApiInventoryStatus; qualityStatus: ApiQualityStatus; qualityNotes?: string }>
   >(new Map());
@@ -126,9 +127,11 @@ export default function OrdersPage() {
         const list = await fetchOrders(token);
         if (cancelled) return;
         setOrders(list.data ?? []);
-      } catch {
+      } catch (err) {
         if (cancelled) return;
+        // Show the failure: an empty list would wrongly suggest there are no orders.
         setOrders([]);
+        setLoadError(err instanceof Error ? err.message : "Your orders could not be loaded.");
       } finally {
         if (!cancelled) setLoading(false);
       }
@@ -218,6 +221,10 @@ export default function OrdersPage() {
               </Card>
             ))}
           </div>
+        ) : loadError ? (
+          <Alert variant="error" className="mt-8">
+            {loadError} Please refresh the page to try again.
+          </Alert>
         ) : orders.length === 0 ? (
           <EmptyState
             icon={<ShoppingBag size={32} />}

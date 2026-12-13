@@ -16,7 +16,7 @@ export class OrganisationsController {
   @Get()
   @ApiOperation({ summary: "List organisations the user can access" })
   async list(@Req() req: ExpressRequest, @Query() q: { status?: string }) {
-    return this.organisations.list((req.user as any).id, q);
+    return this.organisations.list((req.user as any).id, q, this.isStaff(req));
   }
 
   @Post()
@@ -52,9 +52,12 @@ export class OrganisationsController {
   @ApiOperation({ summary: "Download an uploaded purchase order document (admin)" })
   async downloadDocument(@Req() req: ExpressRequest, @Param("id") id: string, @Res() res: ExpressResponse) {
     this.assertAdmin(req);
-    const file = this.organisations.documentPath(id);
+    const file = this.organisations.documentContent(id);
     if (!file) throw new NotFoundException("This purchase order has no document.");
-    return res.download(file.path, file.name);
+    res.setHeader("Content-Type", file.mimeType);
+    res.setHeader("Content-Disposition", `attachment; filename="${file.name.replace(/["\\\r\n]/g, "_")}"`);
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    return res.send(file.buffer);
   }
 
   @Put("admin/purchase-orders/:id/status")
@@ -67,38 +70,49 @@ export class OrganisationsController {
 
   @Get(":id")
   @ApiOperation({ summary: "Get a single organisation" })
-  async getOne(@Param("id") id: string) {
-    return this.organisations.findOne(id);
+  async getOne(@Param("id") id: string, @Req() req: ExpressRequest) {
+    return { data: this.organisations.accessible(id, this.actor(req)) };
   }
 
   @Put(":id")
   @ApiOperation({ summary: "Update an organisation" })
-  async update(@Param("id") id: string, @Body() body: any) {
-    return this.organisations.update(id, body);
+  async update(@Param("id") id: string, @Req() req: ExpressRequest, @Body() body: any) {
+    const org = this.organisations.manageable(id, this.actor(req));
+    return this.organisations.update(org.id, body ?? {});
   }
 
   @Get(":id/quotations")
   @ApiOperation({ summary: "List quotations for an organisation" })
-  async quotations(@Param("id") id: string) {
-    return this.organisations.quotations(id);
+  async quotations(@Param("id") id: string, @Req() req: ExpressRequest) {
+    return this.organisations.quotations(this.organisations.accessible(id, this.actor(req)).id);
   }
 
   @Post(":id/quotations")
   @ApiOperation({ summary: "Request a new quotation" })
   async createQuotation(@Param("id") id: string, @Req() req: ExpressRequest, @Body() body: any) {
+    id = this.organisations.accessible(id, this.actor(req)).id;
     return this.organisations.createQuotation(id, { ...body, requestedByEmail: body.requestedByEmail || (req.user as any).email });
   }
 
   @Get(":id/purchase-orders")
   @ApiOperation({ summary: "List purchase orders for an organisation" })
-  async purchaseOrders(@Param("id") id: string) {
-    return this.organisations.purchaseOrders(id);
+  async purchaseOrders(@Param("id") id: string, @Req() req: ExpressRequest) {
+    return this.organisations.purchaseOrders(this.organisations.accessible(id, this.actor(req)).id);
   }
 
   @Post(":id/purchase-orders")
   @ApiOperation({ summary: "Create a purchase order" })
   async createPurchaseOrder(@Param("id") id: string, @Req() req: ExpressRequest, @Body() body: any) {
+    id = this.organisations.accessible(id, this.actor(req)).id;
     return this.organisations.createPurchaseOrder(id, { ...body, requestedByEmail: body.requestedByEmail || (req.user as any).email });
+  }
+
+  private isStaff(req: ExpressRequest) {
+    return ADMIN_ROLES.includes((req.user as any)?.role);
+  }
+
+  private actor(req: ExpressRequest) {
+    return { id: (req.user as any).id as string, staff: this.isStaff(req) };
   }
 
   private assertAdmin(req: ExpressRequest) {

@@ -88,6 +88,7 @@ import { suggestDesigns } from "@/lib/studio/suggest";
 import { PresetThumb } from "./studio/PresetThumb";
 import { useDesignState } from "@/lib/studio/useDesignState";
 import type { StudioApi } from "./studio/StudioCanvas";
+import { CameraTryOn } from "./studio/CameraTryOn";
 import { StudioMicButton } from "./studio/StudioMicButton";
 import { JerseyFlat } from "./studio/JerseyFlat";
 
@@ -683,6 +684,8 @@ export function DesignStudioPage() {
       toast("error", "Could not duplicate that design.");
     }
   };
+
+  const [tryOnOpen, setTryOnOpen] = useState(false);
 
   const downloadPreview = () => {
     const dataUrl = apiRef.current?.capture("front");
@@ -1507,10 +1510,19 @@ export function DesignStudioPage() {
                 {modelStatus === "glb" ? "GLB garment model" : "Parametric garment geometry"}
               </span>
               <div className="flex gap-2">
+                <button onClick={() => setTryOnOpen(true)} className="underline decoration-white/20 hover:text-white">
+                  Camera preview (2D)
+                </button>
                 <button onClick={downloadPreview} className="underline decoration-white/20 hover:text-white">
                   Download front preview
                 </button>
               </div>
+              {tryOnOpen && (
+                <CameraTryOn
+                  onClose={() => setTryOnOpen(false)}
+                  getOverlay={() => apiRef.current?.capture("front", { cutout: true }) ?? null}
+                />
+              )}
             </div>
           </div>
 

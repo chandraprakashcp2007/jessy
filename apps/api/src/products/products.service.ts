@@ -1,7 +1,17 @@
-import { Injectable } from "@nestjs/common";
+import { PersistentMap } from "../persistence/store";
+import { BadRequestException, Injectable } from "@nestjs/common";
 
 // In production, this service queries Prisma for Product, ProductVariant, ProductImage, Category, Review.
 // This stub returns realistic catalogue data so the frontend and API explorer work end-to-end.
+
+interface ProductOverride {
+  stockStatus?: string;
+  active?: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+const productOverrides = new PersistentMap<ProductOverride>("product_inventory");
+const STOCK_STATUSES = new Set(["IN_STOCK", "LOW_STOCK", "OUT_OF_STOCK", "MADE_TO_ORDER"]);
 
 export interface PriceTier {
   minQuantity: number;
@@ -490,6 +500,60 @@ export class ProductsService {
     return tier?.unitPrice ?? product.basePrice;
   }
 
+  /** Staff-set stock status and visibility, stored durably over the code catalogue. */
+  private get catalogue(): ProductItem[] {
+    return CATALOGUE.map((p) => {
+      const o = productOverrides.get(p.id);
+      return o ? { ...p, stockStatus: o.stockStatus ?? p.stockStatus } : p;
+    }).filter((p) => productOverrides.get(p.id)?.active !== false);
+  }
+
+  /** Staff: every product including hidden ones, with its override. */
+  adminList() {
+    return CATALOGUE.map((p) => {
+      const o = productOverrides.get(p.id);
+      return {
+        id: p.id,
+        slug: p.slug,
+        name: p.name,
+        category: p.category,
+        basePrice: p.basePrice,
+        stockStatus: o?.stockStatus ?? p.stockStatus,
+        active: o?.active !== false,
+        updatedAt: o?.updatedAt ?? null,
+        updatedBy: o?.updatedBy ?? null,
+      };
+    });
+  }
+
+  setInventory(productId: string, input: { stockStatus?: unknown; active?: unknown }, by: string) {
+    const product = CATALOGUE.find((p) => p.id === productId || p.slug === productId);
+    if (!product) return null;
+    const current = productOverrides.get(product.id) ?? {};
+    const next: ProductOverride = { ...current, updatedAt: new Date().toISOString(), updatedBy: by };
+    if (input.stockStatus !== undefined) {
+      const status = String(input.stockStatus).toUpperCase();
+      if (!STOCK_STATUSES.has(status)) {
+        throw new BadRequestException(`stockStatus must be one of ${Array.from(STOCK_STATUSES).join(", ")}.`);
+      }
+      next.stockStatus = status;
+    }
+    if (input.active !== undefined) {
+      if (typeof input.active !== "boolean") throw new BadRequestException("active must be true or false.");
+      next.active = input.active;
+    }
+    productOverrides.set(product.id, next);
+    return this.adminList().find((p) => p.id === product.id);
+  }
+
+  /** Whether a product can be added to a cart right now. */
+  isPurchasable(productIdOrSlug: string) {
+    const o = productOverrides.get(
+      CATALOGUE.find((p) => p.id === productIdOrSlug || p.slug === productIdOrSlug)?.id ?? productIdOrSlug,
+    );
+    return !o || (o.active !== false && o.stockStatus !== "OUT_OF_STOCK");
+  }
+
   async findAll(options?: {
     category?: string;
     q?: string;
@@ -497,7 +561,7 @@ export class ProductsService {
     page?: number;
     pageSize?: number;
   }) {
-    let items = [...CATALOGUE];
+    let items = [...this.catalogue];
 
     if (options?.category && options.category !== "all") {
       items = items.filter((p) => p.categorySlug === options.category || p.category === options.category);
@@ -547,7 +611,7 @@ export class ProductsService {
   }
 
   async findOne(slug: string) {
-    const product = CATALOGUE.find((p) => p.slug === slug);
+    const product = this.catalogue.find((p) => p.slug === slug);
     if (!product) {
       return null;
     }
@@ -559,11 +623,11 @@ export class ProductsService {
   }
 
   async featured() {
-    return { data: CATALOGUE.filter((p) => p.isFeatured) };
+    return { data: this.catalogue.filter((p) => p.isFeatured) };
   }
 
   async bestSellers() {
-    return { data: CATALOGUE.filter((p) => p.isBestSeller) };
+    return { data: this.catalogue.filter((p) => p.isBestSeller) };
   }
 
   async categories() {

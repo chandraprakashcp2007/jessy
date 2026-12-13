@@ -957,3 +957,205 @@ export async function scheduleOrderDelivery(
 export async function fetchOrderInventory(auth: string, id: string): Promise<ApiOrderInventory> {
   return request<ApiOrderInventory>(`/orders/${encodeURIComponent(id)}/inventory`, { auth });
 }
+
+// ---------- Enquiries, newsletter and public tracking ----------
+
+export type EnquiryKind = "CONTACT" | "CAREERS" | "BULK" | "SUPPORT";
+
+export async function submitEnquiry(body: {
+  kind: EnquiryKind;
+  name: string;
+  email: string;
+  phone?: string;
+  subject?: string;
+  message: string;
+  organisation?: string;
+  role?: string;
+  /** Honeypot: must stay empty. */
+  website?: string;
+}): Promise<{ id: string; createdAt: string }> {
+  return request("/contact", { method: "POST", body });
+}
+
+export async function subscribeNewsletter(email: string, source = "footer"): Promise<{ message?: string }> {
+  return request("/newsletter/subscribe", { method: "POST", body: { email, source } });
+}
+
+export interface ApiTracking {
+  orderNumber: string;
+  status: string;
+  paymentStatus: string;
+  createdAt: string;
+  paidAt?: string;
+  deliveredAt?: string;
+  scheduledDeliveryDate?: string;
+  itemCount: number;
+  city?: string;
+  history: Array<{ status: string; at: string }>;
+}
+
+export async function trackOrder(orderNumber: string, email: string): Promise<ApiTracking> {
+  const q = `orderNumber=${encodeURIComponent(orderNumber)}&email=${encodeURIComponent(email)}`;
+  return request(`/tracking?${q}`);
+}
+
+// ---------- Teams ----------
+
+export interface ApiTeam {
+  id: string;
+  name: string;
+  slug: string;
+  type: string;
+  sport?: string;
+  description?: string;
+  primaryColour?: string;
+  secondaryColour?: string;
+  managerId?: string;
+  status: string;
+  createdAt: string;
+  updatedAt: string;
+  memberCount?: number;
+  sizesCollected?: number;
+  access?: "MANAGER" | "MEMBER";
+}
+
+export interface ApiTeamMember {
+  id: string;
+  teamId: string;
+  userId?: string;
+  name: string;
+  email?: string;
+  phone?: string;
+  jerseyNumber?: string;
+  position?: string;
+  shirtSize?: string;
+  chestSize?: string;
+  waistSize?: string;
+  role: string;
+  status: string;
+  source?: "MANAGER" | "SIZE_LINK";
+  sizeCollectedAt?: string;
+  createdAt: string;
+}
+
+export type TeamMemberInput = Partial<Pick<ApiTeamMember, "name" | "email" | "phone" | "jerseyNumber" | "position" | "shirtSize" | "chestSize" | "waistSize" | "role">>;
+
+export const fetchTeams = (auth: string) => request<ApiTeam[]>("/teams", { auth });
+export const createTeam = (auth: string, body: { name: string; type: string; sport?: string; primaryColour?: string; secondaryColour?: string }) =>
+  request<ApiTeam>("/teams", { method: "POST", body, auth });
+export const updateTeam = (auth: string, id: string, body: Partial<Pick<ApiTeam, "name" | "type" | "sport" | "description" | "primaryColour" | "secondaryColour" | "status">>) =>
+  request<ApiTeam>(`/teams/${encodeURIComponent(id)}`, { method: "PUT", body, auth });
+export const fetchTeamMembers = (auth: string, id: string) =>
+  request<ApiTeamMember[]>(`/teams/${encodeURIComponent(id)}/members`, { auth });
+export const addTeamMember = (auth: string, id: string, body: TeamMemberInput) =>
+  request<ApiTeamMember>(`/teams/${encodeURIComponent(id)}/members`, { method: "POST", body, auth });
+export const updateTeamMember = (auth: string, id: string, memberId: string, body: TeamMemberInput) =>
+  request<ApiTeamMember>(`/teams/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}`, { method: "PUT", body, auth });
+export const removeTeamMember = (auth: string, id: string, memberId: string) =>
+  request<unknown>(`/teams/${encodeURIComponent(id)}/members/${encodeURIComponent(memberId)}`, { method: "DELETE", auth });
+export const createSizeLink = (auth: string, id: string) =>
+  request<{ link: string; token: string; expiresAt: string }>(`/teams/${encodeURIComponent(id)}/size-link`, { method: "POST", auth });
+
+export interface ApiSizeCollection {
+  teamName: string;
+  sport?: string;
+  primaryColour?: string;
+  secondaryColour?: string;
+  logoUrl?: string | null;
+  expiresAt: string;
+  takenJerseyNumbers: string[];
+  sizes: string[];
+}
+
+export const fetchSizeCollection = (token: string) =>
+  request<ApiSizeCollection>(`/size-collection/${encodeURIComponent(token)}`);
+export const submitSizeCollection = (
+  token: string,
+  body: { name: string; email?: string; jerseyNumber?: string; position?: string; shirtSize: string; chestSize?: string; waistSize?: string },
+) => request<{ name: string; jerseyNumber?: string; shirtSize: string }>(`/size-collection/${encodeURIComponent(token)}`, { method: "POST", body });
+
+// ---------- Admin ----------
+
+export interface ApiAdminOverview {
+  orders: {
+    orders: number;
+    paidOrders: number;
+    pendingPayment: number;
+    revenue: number;
+    revenueLast30Days: number;
+    testModeOrders: number;
+    byStatus: Record<string, number>;
+  };
+  customers: number;
+  staff: number;
+  teams: number;
+  enquiries: number;
+  newEnquiries: number;
+  subscribers: number;
+  payments: { mode: "live" | "test" | "unavailable"; provider: string; webhookConfigured: boolean; message: string };
+  coupons: Array<{ code: string; percent: number }>;
+  generatedAt: string;
+}
+
+export interface ApiAdminCustomer {
+  id: string;
+  email: string;
+  firstName: string;
+  lastName: string;
+  role: string;
+  status: string;
+  orderCount: number;
+  totalSpent: number;
+}
+
+export interface ApiAdminProduct {
+  id: string;
+  slug: string;
+  name: string;
+  category: string;
+  basePrice: number;
+  stockStatus: string;
+  active: boolean;
+  updatedAt: string | null;
+  updatedBy: string | null;
+}
+
+export interface ApiEnquiry {
+  id: string;
+  kind: EnquiryKind;
+  name: string;
+  email: string;
+  phone?: string;
+  subject?: string;
+  message: string;
+  organisation?: string;
+  role?: string;
+  status: "NEW" | "IN_PROGRESS" | "RESOLVED" | "SPAM";
+  createdAt: string;
+  notes?: string;
+  handledBy?: string;
+}
+
+export interface ApiSubscriber {
+  email: string;
+  status: "SUBSCRIBED" | "UNSUBSCRIBED";
+  source?: string;
+  subscribedAt: string;
+}
+
+export const fetchAdminOverview = (auth: string) => request<ApiAdminOverview>("/admin/overview", { auth });
+export const fetchAdminOrders = (auth: string, q = "") =>
+  request<ApiOrder[]>(`/admin/orders${q ? `?q=${encodeURIComponent(q)}` : ""}`, { auth });
+export const updateAdminOrderStatus = (auth: string, id: string, status: string, note?: string) =>
+  request<ApiOrder>(`/orders/${encodeURIComponent(id)}/status`, { method: "POST", body: { status, note }, auth });
+export const fetchAdminCustomers = (auth: string) => request<ApiAdminCustomer[]>("/admin/customers", { auth });
+export const setAdminUserRole = (auth: string, id: string, role: string) =>
+  request<ApiAdminCustomer>(`/admin/users/${encodeURIComponent(id)}/role`, { method: "PUT", body: { role }, auth });
+export const fetchAdminProducts = (auth: string) => request<ApiAdminProduct[]>("/admin/products", { auth });
+export const setAdminInventory = (auth: string, id: string, body: { stockStatus?: string; active?: boolean }) =>
+  request<ApiAdminProduct>(`/admin/products/${encodeURIComponent(id)}/inventory`, { method: "PUT", body, auth });
+export const fetchAdminEnquiries = (auth: string) => request<ApiEnquiry[]>("/admin/enquiries", { auth });
+export const updateAdminEnquiry = (auth: string, id: string, body: { status?: string; notes?: string }) =>
+  request<ApiEnquiry>(`/admin/enquiries/${encodeURIComponent(id)}`, { method: "PUT", body, auth });
+export const fetchAdminSubscribers = (auth: string) => request<ApiSubscriber[]>("/admin/subscribers", { auth });
+export const fetchAdminTeams = (auth: string) => request<Array<ApiTeam & { memberCount: number }>>("/admin/teams", { auth });

@@ -1,3 +1,4 @@
+import { PersistentMap } from "../persistence/store";
 import { Injectable } from "@nestjs/common";
 
 // Users service — profile, addresses, preferences.
@@ -31,8 +32,8 @@ export interface Address {
   phone?: string;
 }
 
-const profiles = new Map<string, UserProfile>();
-const addresses = new Map<string, Address[]>();
+const profiles = new PersistentMap<UserProfile>("profiles");
+const addresses = new PersistentMap<Address[]>("addresses");
 
 @Injectable()
 export class UsersService {

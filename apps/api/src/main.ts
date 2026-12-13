@@ -3,6 +3,7 @@ import { ENV_FILE_LOADED } from "./env";
 import { NestFactory } from "@nestjs/core";
 import { ValidationPipe, BadRequestException } from "@nestjs/common";
 import { AppModule } from "./app.module";
+import { closeStore, hydrateAll, persistenceHealth } from "./persistence/store";
 import { NestExpressApplication } from "@nestjs/platform-express";
 import { join } from "path";
 
@@ -23,6 +24,16 @@ async function bootstrap() {
   assertProductionSecrets();
   // rawBody: payment webhooks are verified against the exact bytes Razorpay signed.
   const app = await NestFactory.create<NestExpressApplication>(AppModule, { rawBody: true });
+
+  // Load every stored collection before any request or module init (seeding) runs.
+  const store = await hydrateAll();
+  console.log(`💾 Persistence: ${store.backend} — ${store.documents} documents in ${store.collections} collections`);
+  app.enableShutdownHooks();
+  for (const signal of ["SIGINT", "SIGTERM"] as const) {
+    process.once(signal, () => {
+      void closeStore().finally(() => process.exit(0));
+    });
+  }
 
   // Studio uploads send base64 images as JSON; allow up to 6 MB at the parser level.
   // Per-image limits (2 MB) and magic-byte validation are enforced in DesignsService.
@@ -71,7 +82,7 @@ async function bootstrap() {
 
   // Serve a tiny health endpoint
   app.getHttpAdapter().get("/health", (_req, res: any) => {
-    res.json({ status: "ok", service: "spized-api", timestamp: new Date().toISOString() });
+    res.json({ status: "ok", service: "spized-api", persistence: persistenceHealth(), timestamp: new Date().toISOString() });
   });
 
   // Static assets placeholder (production would serve from S3/CDN)

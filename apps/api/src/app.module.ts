@@ -11,6 +11,8 @@ import { CartModule } from "./cart/cart.module";
 import { OrdersModule } from "./orders/orders.module";
 import { PaymentsModule } from "./payments/payments.module";
 import { DesignStudioModule } from "./design-studio/design-studio.module";
+import { EnquiriesModule } from "./enquiries/enquiries.module";
+import { AdminModule } from "./admin/admin.module";
 
 @Module({
   imports: [
@@ -26,6 +28,8 @@ import { DesignStudioModule } from "./design-studio/design-studio.module";
     OrdersModule,
     PaymentsModule,
     DesignStudioModule,
+    EnquiriesModule,
+    AdminModule,
   ],
 })
 export class AppModule {}
