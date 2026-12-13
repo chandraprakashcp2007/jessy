@@ -1,5 +1,11 @@
 # 3D Design Studio — Integration Guide
 
+> **Out of date (Dec 2026):** the "placeholder viewport" described below has since been
+> replaced by a real React Three Fiber studio with a licensed GLB jersey, procedural
+> garments, generated fabric maps, surface-projected prints, eased camera moves and detail
+> inspection. Current state: `docs/project/3D_ASSET_AUDIT.md` and
+> `apps/web/public/models/README.md`.
+
 ## Current status
 
 The design studio UI is fully built and functional:
