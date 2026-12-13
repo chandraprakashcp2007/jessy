@@ -51,3 +51,8 @@ encode settings.
 
 Do not use generated video as the interactive garment. The studio always renders the real
 3D model.
+
+## Turning the footage on
+
+After adding the files, set `NEXT_PUBLIC_INTRO_VIDEO=true` for the web app (Vercel env or `apps/web/.env.local`) and rebuild. Without the flag the intro never requests the video files, so visits without footage make no failing 404 request, and the real-time 3D intro plays.
+

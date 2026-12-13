@@ -31,6 +31,9 @@ function reducedMotion() {
 }
 
 async function videoSource(): Promise<string | null> {
+  // Footage is optional and not in the repo. Only look for it when the deployment says
+  // it exists, so a normal visit makes no failing (404) request.
+  if (process.env.NEXT_PUBLIC_INTRO_VIDEO !== "true") return null;
   const src = window.innerWidth < 768 ? INTRO_VIDEO.mobile : INTRO_VIDEO.desktop;
   try {
     const res = await fetch(src, { method: "HEAD" });

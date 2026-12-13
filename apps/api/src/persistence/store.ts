@@ -19,7 +19,7 @@
 // Consistency note: the in-memory copy is authoritative for its process. Run ONE API
 // instance per database, or move hot paths to direct queries before scaling out.
 
-import { mkdirSync } from "fs";
+import { closeSync, mkdirSync, openSync, readFileSync, unlinkSync, writeSync } from "fs";
 import { join } from "path";
 
 type Row = { id: string; data: unknown };
@@ -82,14 +82,29 @@ class PgliteBackend implements Backend {
   readonly kind = "pglite" as const;
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   private db: any;
-  constructor(private readonly dir: string) {}
+  private lockPath: string;
+  constructor(private readonly dir: string) {
+    this.lockPath = `${dir}.lock`;
+  }
   async init() {
     mkdirSync(this.dir, { recursive: true });
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const { PGlite } = require("@electric-sql/pglite");
-    this.db = new PGlite(this.dir);
-    await this.db.waitReady;
-    await this.db.exec(DDL);
+    // PGlite is a single-process database. Two processes opening the same directory
+    // write over each other's WAL and can leave it unable to start. Refuse instead.
+    acquireLock(this.lockPath, this.dir);
+    try {
+      // eslint-disable-next-line @typescript-eslint/no-var-requires
+      const { PGlite } = require("@electric-sql/pglite");
+      this.db = new PGlite(this.dir);
+      await this.db.waitReady;
+      await this.db.exec(DDL);
+    } catch (error) {
+      releaseLock(this.lockPath);
+      throw new Error(
+        `Could not open the PGlite database at ${this.dir}: ${(error as Error).message}. ` +
+          "The directory has not been changed or replaced. Back it up before attempting any repair; " +
+          "do not delete it to make the API start.",
+      );
+    }
   }
   async load(collection: string) {
     const result = await this.db.query(SELECT, [collection]);
@@ -103,8 +118,64 @@ class PgliteBackend implements Backend {
   }
   async close() {
     await this.db?.close();
+    this.db = null;
+    releaseLock(this.lockPath);
   }
 }
+
+function processAlive(pid: number) {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "EPERM";
+  }
+}
+
+const heldLocks = new Set<string>();
+
+function acquireLock(lockPath: string, dir: string) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const fd = openSync(lockPath, "wx");
+      writeSync(fd, String(process.pid));
+      closeSync(fd);
+      heldLocks.add(lockPath);
+      return;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const owner = Number.parseInt(readFileSync(lockPath, "utf8").trim(), 10);
+      if (Number.isInteger(owner) && owner !== process.pid && processAlive(owner)) {
+        throw new Error(
+          `The database at ${dir} is already open in another API process (pid ${owner}). ` +
+            "Stop that process before starting another one; PGlite cannot be shared between processes.",
+        );
+      }
+      // The process that held the lock has exited: the lock is stale.
+      unlinkSync(lockPath);
+    }
+  }
+  throw new Error(`Could not take the database lock ${lockPath}.`);
+}
+
+function releaseLock(lockPath: string) {
+  if (!heldLocks.delete(lockPath)) return;
+  try {
+    unlinkSync(lockPath);
+  } catch {
+    /* already gone */
+  }
+}
+
+process.on("exit", () => {
+  for (const lockPath of heldLocks) {
+    try {
+      unlinkSync(lockPath);
+    } catch {
+      /* already gone */
+    }
+  }
+});
 
 // --- JSON that keeps Sets, Maps and Dates ----------------------------------------------
 
