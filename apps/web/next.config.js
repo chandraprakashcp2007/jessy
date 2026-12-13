@@ -1,6 +1,9 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // NEXT_DIST_DIR lets a production build (or a second server) use its own folder, so
+  // it never overwrites the files a running `next dev` is serving from .next.
+  distDir: process.env.NEXT_DIST_DIR || ".next",
   // Lint runs as its own step (npm run lint in apps/web). The build must not depend on
   // ESLint plugin resolution inside the workspace layout on Vercel.
   eslint: { ignoreDuringBuilds: true },

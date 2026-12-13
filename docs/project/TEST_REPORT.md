@@ -1,5 +1,39 @@
 # Test report
 
+## Latest run: after the database recovery (13 Dec 2026, evening)
+
+Run on commit `8418a2a` plus the `NEXT_DIST_DIR` change and `render.yaml` (committed together with this report).
+
+**Isolated test stack.** The suites that create records ran against a separate stack, so the restored local database got no test data:
+- a throwaway API on :4100, holding a copy of the recovered database;
+- a production web build served on :3100 (built with `NEXT_DIST_DIR=.next-verify`, pointed at :4100).
+
+| Check | Result |
+|---|---|
+| Typecheck web and API | Pass |
+| Lint web | 0 errors (warnings only, unchanged) |
+| Production build web (`NEXT_DIST_DIR=.next-verify npx next build`) | Pass; the dev server on :3000 kept serving its CSS during the build |
+| Production build API | Pass |
+| studio-e2e | **23/23** |
+| permissions-e2e | **59/59** |
+| org-workflow | **25 passed, 0 failed** |
+| persistence-restart (hard kill, then restart) | **20/20** |
+| payments-signature | **all passed** |
+| api-smoke (through the web proxy on :3100) | **14 passed, 0 failed** |
+| Browser QA on the production build (`pass4`) | All checks true, no page errors:<br>- contact, newsletter;<br>- tracking (right email shows the order, wrong email refused);<br>- teams, player add, size link, collect page on mobile, taken-number warning;<br>- admin orders and enquiries;<br>- customer blocked from admin;<br>- camera consent, live and denied |
+| Studio views, details, transitions | No errors; screenshots reviewed |
+| Checkout | Reaches payment; **Pay stays disabled** because no Razorpay keys are set (correct) |
+| Intro | Plays and can be skipped; does not auto-play again; no requests for missing footage |
+| Mobile | No horizontal overflow, no errors |
+| Design autosave and restore | Pass |
+| CSS probe (desktop and mobile) | `layout.css` 200, fonts 200, no failed requests |
+| Second API on the same data folder | Refused with "already open in another API process" |
+| Real database, controlled restart on :4000 | Same counts before and after; a refresh token issued before the restart still accepted (200) |
+
+**Not run:** the Postgres backend (`DATABASE_URL`) against a real PostgreSQL server. Starting a temporary local PostgreSQL was blocked on this machine, so that code path is still unverified until the first production start (`/health` must show `"backend":"postgres"`).
+
+## Earlier run
+
 Run on 13 Dec 2026 on Windows 11 and Node 26 (the project targets Node 20 or later). The web (:3000) and API (:4000) dev servers were running, with the API on embedded PGlite storage. Every result below was actually run on commit `ce2da82` plus the doc and security commit that follows it.
 
 ## Static checks

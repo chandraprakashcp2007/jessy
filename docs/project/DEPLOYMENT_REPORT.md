@@ -23,6 +23,27 @@ Date: 13 Dec 2026.
 | `/api/proxy?path=/health` | **502** | No API reachable (`API_URL` unset or pointing at nothing) |
 | `/models/football-jersey.glb` | **404** | Old build without the GLB |
 
+## Access re-checked (13 Dec 2026, after the database recovery)
+
+Still no way to deploy from this machine:
+
+| Tool | Status |
+|---|---|
+| Vercel | CLI not installed; `%APPDATA%\com.vercel.cli\Data` has no `auth.json`; no `VERCEL_TOKEN` |
+| GitHub CLI (`gh`) | Not installed |
+| Supabase, Railway, Render, Fly CLIs | Not installed |
+| Hosting tokens in the environment | None for any of these services |
+
+Git pushes to GitHub work (Windows credential manager).
+
+**Prepared so the owner can deploy in one pass:**
+- `render.yaml` (repository root): a Render Blueprint for the API. It builds from the repository root, reports health at `/health`, generates both JWT secrets, and asks for `DATABASE_URL`, `PROXY_SHARED_SECRET`, `CORS_ALLOWED_ORIGINS` and the Razorpay keys. Nothing secret is stored in the file.
+- `vercel.json` (repository root): the existing web build settings.
+
+**Production data.** Production should start with an **empty** database. The local database holds only development and QA records, including the demo admin account, so it must not be migrated.
+
+**Not yet verified:** the API's Postgres backend has not been run against a real PostgreSQL server. Starting a temporary local one was blocked on this machine. Check `/health` after the first deploy.
+
 ## Why it was not deployed
 
 1. **No Vercel access.** There is no Vercel CLI login on this machine (no auth file, no `VERCEL_TOKEN`) and the CLI is not installed. Nothing can be deployed to project `spized-india-six` from here.
@@ -37,10 +58,10 @@ Typecheck (web, API), lint (0 errors), production builds (web 35 routes, API), a
 
 ## Next actions for the owner (in order)
 
-1. **Database:** create a Postgres database (for example Neon free tier) and copy its connection string.
-2. **API:** create a web service from this repo on Render, Railway or Fly:
-   - root `apps/api`, build `npm install && npm run build`, start `npm run start:prod`;
-   - env `NODE_ENV=production`, `DATABASE_URL`, `JWT_SECRET`, `JWT_REFRESH_SECRET` (32+ random characters each), `PROXY_SHARED_SECRET`, and optionally `COUPON_CODES` and Razorpay keys.
+1. **Database:** create a Postgres 17 database (Supabase, Neon or Render Postgres) and copy its connection string, ending in `?sslmode=require`.
+2. **API:** on Render choose New → Blueprint and select this repository; `render.yaml` sets up the service. Or create a web service by hand on Render, Railway or Fly:
+   - root: the repository root (the API uses the `@spized/shared` workspace package); build `npm ci && npm run build --workspace=apps/api`; start `npm run start:prod --workspace=apps/api`; health check `/health`;
+   - env `NODE_ENV=production`, `DATABASE_URL`, `CORS_ALLOWED_ORIGINS` (the Vercel domain), `JWT_SECRET`, `JWT_REFRESH_SECRET` (32+ random characters each), `PROXY_SHARED_SECRET`, and optionally `COUPON_CODES` and Razorpay keys.
    - Check `https://<api>/health`: it should show `"persistence":{"backend":"postgres"}`.
 3. **Admin account:** register through the site, then set its role to `SUPER_ADMIN` once in the database (`spized_documents`, collection `users`). Alternatively, start the API once with `SEED_DEMO_ACCOUNTS=true`, sign in as `admin@spized.in`, create your own admin, promote it, demote or remove the demo admin, and remove the variable. Do not leave demo accounts in production.
 4. **Vercel:** in project `spized-india-six` → Settings:

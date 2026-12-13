@@ -81,12 +81,12 @@ Last updated: 13 Dec 2026, end of pass 4.
 
 | Feature | Status | Note |
 |---|---|---|
-| Persistence | **COMPLETE** | Postgres via `DATABASE_URL`, else embedded PGlite under `DATA_DIR`. Restart test 20/20. Postgres path not run here (no server available). |
+| Persistence | **COMPLETE** | Postgres via `DATABASE_URL`, else embedded PGlite under `DATA_DIR`. Restart test 20/20. Single-instance lock for PGlite (second process refused). Local database recovered with no loss after a two-process incident (`PROJECT_STATUS.md`). Postgres path not run here (no server available). |
 | Production data hygiene | **COMPLETE** | No demo accounts, orders, carts, designs or organisations when `NODE_ENV=production` (tested) |
 | Contact, careers, newsletter forms | **COMPLETE** | Stored; rate limited; honeypot |
 | Auth: refresh rotation, logout revoke | **COMPLETE** | Tested |
 | Rate limiting (public endpoints) | COMPLETE | In-process, per client |
-| API deployment | **BLOCKED** | No API host or database provisioned |
+| API deployment | **BLOCKED** | No API host or database provisioned. `render.yaml` Blueprint ready |
 | Web deployment of this branch | **BLOCKED** | No Vercel access; project not linked to the GitHub repo |
 | Multilingual UI | COMPLETE | |
 | Lint, types, builds | COMPLETE | 0 lint errors |
